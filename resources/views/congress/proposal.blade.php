@@ -17,7 +17,7 @@
     <link rel="stylesheet" href="/assets/wallet/css/mvpready-flat.css">
     <link rel="shortcut icon" href="/assets/favicon.ico">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/css/diff2html.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/marked@3.0.7/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@3.0.7/marked.min.js" integrity="sha384-OCsbYY7vx8fj5hYv6pixW2IHBabvfgI2LPALY+EdPT+X8nNM27o6oiavVS50IOk5" crossorigin="anonymous"></script>
     @livewireStyles
 
     @php
@@ -867,11 +867,12 @@
             headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') }
         });
 
+        // The description comes from the chain: raw HTML is escaped and script links dropped.
+        var proposalDescription = JSON.parse({!! json_encode(json_encode($proposal->description)) !!});
         try {
-            var htmlContent = marked(JSON.parse({!! json_encode(json_encode($proposal->description)) !!}));
-            document.getElementById('markdown-container').innerHTML = htmlContent;
+            document.getElementById('markdown-container').innerHTML = marked(proposalDescription, { sanitize: true, headerIds: false });
         } catch(e) {
-            document.getElementById('markdown-container').textContent = `{{ $proposal->description }}`;
+            document.getElementById('markdown-container').textContent = proposalDescription;
         }
 
         // Load vote breakdown

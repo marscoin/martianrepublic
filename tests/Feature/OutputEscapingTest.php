@@ -57,3 +57,10 @@ test('no view echoes data without escaping it', function () {
     }
     expect(array_values(array_unique($raw)))->toBe([]);
 });
+
+test('proposal descriptions render through sanitized Markdown only', function () {
+    $view = file_get_contents(resource_path('views/congress/proposal.blade.php'));
+    expect($view)->toContain('sanitize: true')
+        ->not->toContain('`{{ $proposal->description }}`')
+        ->toMatch('/marked@3\\.0\\.7\\/marked\\.min\\.js" integrity="sha384-/');
+});
