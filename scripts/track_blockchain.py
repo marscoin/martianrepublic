@@ -941,6 +941,49 @@ def proposal_lifecycle(tier, mined):
     return {'screening_ends_at': screening_ends, 'voting_ends_at': voting_ends, 'timelock_ends_at': timelock_ends, 'sunset_at': sunset_at}
 
 
+# Proposal text is stored as plain Markdown without HTML, whatever the record
+# on IPFS holds. The same rules as App\Includes\PlainText on the website.
+PROPOSAL_TITLE_MAX = 500
+PROPOSAL_DESCRIPTION_MAX = 50000
+AUTOLINK = re.compile(r'<((?:https?|ipfs)://[^<>\s]+)>', re.IGNORECASE)
+HTML_TAG = re.compile(r'<(?=[A-Za-z/!?])[^<>]*>')
+TAG_OPENER = re.compile(r'<(?=[A-Za-z/!?])')
+UNSAFE_LINK = re.compile(r'(\]\(\s*<?\s*|^[ \t]{0,3}\[[^\]\n]*\]:[ \t]*<?[ \t]*)(?:javascript|vbscript|data)[ \t]*:', re.IGNORECASE | re.MULTILINE)
+CONTROL_CHARACTERS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def plain_text(value, limit):
+    """
+    The text with HTML removed, at most `limit` characters. Tags are dropped
+    (the text between them stays), a '<' that could still open a tag is
+    followed by a space so that no browser reads it as one, and Markdown links to
+    javascript:, vbscript: or data: lead nowhere. Anything but a string is
+    empty.
+    """
+    if not isinstance(value, str):
+        return ''
+    text = CONTROL_CHARACTERS.sub('', value.replace('\r\n', '\n').replace('\r', '\n'))
+    text = AUTOLINK.sub(r'\1', text)
+    # Removing a tag can join the text around it into a new one; a few passes
+    # catch that. Whatever is left after them is disarmed by TAG_OPENER.
+    for _ in range(5):
+        stripped = HTML_TAG.sub('', text)
+        if stripped == text:
+            break
+        text = stripped
+    text = TAG_OPENER.sub('< ', text)
+    text = UNSAFE_LINK.sub(lambda match: match.group(1) + '#', text)
+    return text.strip()[:limit]
+
+
+def proposal_title(proposal_data):
+    return plain_text(proposal_data.get('title'), PROPOSAL_TITLE_MAX)
+
+
+def proposal_description(proposal_data):
+    return plain_text(proposal_data.get('description'), PROPOSAL_DESCRIPTION_MAX)
+
+
 def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate):
     """
     Confirms a proposal the website recorded before its block was mined. Its
@@ -949,8 +992,8 @@ def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockd
     copy is only a preview. When that changes the tier, the lifecycle is
     counted from the block.
     """
-    title = proposal_data.get('title', '')
-    description = proposal_data.get('description', '')
+    title = proposal_title(proposal_data)
+    description = proposal_description(proposal_data)
     category = proposal_data.get('category', '')
     tier = proposal_tier(category)
     if (existing['title'], existing['description'], existing['category']) != (title, description, category):
@@ -968,7 +1011,17 @@ def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockd
 def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, blockdate):
     """
     Cache voting proposal in the database and insert corresponding details into the proposals table.
+
+    A proposal counts only when a citizen sent it from their current civic
+    address, as the website requires (ApiController::cacheproposal). Its
+    title and description are stored without HTML.
     """
+    if not is_civic_address_of(cur, userid, addr):
+        logger.warning(f"Proposal {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
+        return
+    if not is_citizen_user(cur, userid, height):
+        logger.warning(f"Proposal {txid} of user {userid} skipped: the author was not a citizen at block {height}")
+        return
     try:
         embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
         ipfs_data = fetch_ipfs_data(body)
@@ -993,7 +1046,7 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
                 return
             if existing['mined'] is None:
                 confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate)
-                cur.execute(FEED_UPSERT, (addr, userid, head, proposal_data.get('title', 'Voting Proposal'), embedded_link, txid, height, blockdate))
+                cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
             db.commit()
             logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
             return
@@ -1010,7 +1063,7 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
         """
         try:
-            cur.execute(insert_feed_query, (addr, userid, head, proposal_data.get('title', 'Voting Proposal'), embedded_link, txid, height, blockdate))
+            cur.execute(insert_feed_query, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
             db.commit()
             logger.info(f"Successfully cached voting proposal for txid: {txid}")
         except Exception as e:
@@ -1023,7 +1076,7 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
             INSERT INTO forum_threads (category_id, author_id, title, proposal_id, created_at, updated_at) 
             VALUES (2, %s, %s, NULL, NOW(), NOW());
             """
-            cur.execute(forum_thread_query, (userid, proposal_data.get('title', 'Voting Proposal')))
+            cur.execute(forum_thread_query, (userid, proposal_title(proposal_data) or 'Voting Proposal'))
             db.commit()
             forum_thread_id = cur.lastrowid
         except Exception as e:
@@ -1044,8 +1097,8 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
             """
             cur.execute(insert_proposal_query, (
                 userid,
-                proposal_data.get('title', ''),
-                proposal_data.get('description', ''),
+                proposal_title(proposal_data),
+                proposal_description(proposal_data),
                 proposal_data.get('category', ''),
                 proposal_data.get('participation', 0),
                 proposal_data.get('duration', 0),

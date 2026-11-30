@@ -951,6 +951,10 @@ class ApiController extends Controller
         if (! is_string($public_address) || ! in_array($public_address, $civic, true) || RetiredAddress::isRetired($public_address)) {
             return response()->json(['error' => 'Proposals must be signed with your civic address.'], 403);
         }
+        // Only citizens propose; the chain tracker records no other proposal.
+        if (! app(\App\Services\ProposalService::class)->isCitizen($uid)) {
+            return response()->json(['error' => 'Only citizens can submit proposals.'], 403);
+        }
         if (! app(CivicTransactionVerifier::class)->carries($txid, 'PR_'.$cid, [$public_address])) {
             return response()->json(['error' => 'The node does not know this proposal transaction. It will be recorded once it is mined.'], 422);
         }
@@ -961,8 +965,9 @@ class ApiController extends Controller
 
         $proposal = new Proposal;
         $proposal->user_id = $uid;
-        $proposal->title = $data->data->title ?? '';
-        $proposal->description = $data->data->description ?? '';
+        // Stored without HTML, as the chain tracker stores it when it confirms the proposal.
+        $proposal->title = \App\Includes\PlainText::clean($data->data->title ?? '', \App\Includes\PlainText::PROPOSAL_TITLE_MAX);
+        $proposal->description = \App\Includes\PlainText::clean($data->data->description ?? '', \App\Includes\PlainText::PROPOSAL_DESCRIPTION_MAX);
         $proposal->category = $category;
         $proposal->tier = $tier;
         $proposal->author = Auth::user()->fullname;
@@ -1022,7 +1027,7 @@ class ApiController extends Controller
         $threads = new Thread;
         $threads->category_id = 2;
         $threads->author_id = $uid;
-        $threads->title = $data->data->title ?? '';
+        $threads->title = $proposal->title;
         $threads->first_post_id = $post_id;
         $threads->proposal_id = $prop_id;
         $threads->save();

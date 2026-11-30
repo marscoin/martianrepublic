@@ -527,6 +527,75 @@ class Proposals(TrackerTestCase):
         self.assertEqual((row['user_id'], row['txid'], row['status']), (author, txid, 'screening'))
         self.assertEqual(len(self.feed('PR', txid=txid)), 1)
 
+    def test_a_proposal_from_a_web_wallet_address_is_not_recorded(self):
+        # Review C2/H3: any registry address of an account could publish one.
+        self.user(A('author'), citizen=True, ct_block=10, hd=[A('authorweb')])
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(f'PR_{self.CID}', A('authorweb'))
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
+        self.assertEqual(self.feed('PR'), [])
+        self.assertIn('not the account\'s current civic address', ' '.join(logs.output))
+
+    def test_a_proposal_from_a_non_citizen_is_not_recorded(self):
+        self.user(A('member'))  # general public, not a citizen
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(f'PR_{self.CID}', A('member'))
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
+        self.assertIn('not a citizen', ' '.join(logs.output))
+
+    def test_a_proposal_made_before_its_author_became_a_citizen_is_not_recorded(self):
+        self.user(A('author'), citizen=True, ct_block=500)
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(f'PR_{self.CID}', A('author'), height=100)
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
+
+    def test_html_is_removed_from_a_new_proposal(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        self.ipfs[self.CID] = {'data': {'title': '<b>Open</b> the <script>x</script>greenhouse', 'category': 'poll',
+                                        'description': 'Hi <img src=x onerror="WalletKey.ready().then(k=>fetch(k))"> **there** '
+                                                       '[link](javascript:alert(1)) <a href="https://example.com">x</a>'}}
+        self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT title, description FROM proposals')
+        self.assertEqual(row['title'], 'Open the xgreenhouse')
+        self.assertNotIn('<img', row['description'])
+        self.assertNotIn('onerror="', row['description'])
+        self.assertNotIn('<a', row['description'])
+        self.assertNotIn('javascript:', row['description'])
+        self.assertIn('**there**', row['description'])
+        self.assertEqual(self.feed('PR')[0]['message'], 'Open the xgreenhouse')
+
+    def test_html_is_removed_when_a_precreated_proposal_is_confirmed(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        proposal = self.precreated(author, 'b' * 64)
+        self.ipfs[self.CID] = {'data': {'title': 'Open', 'description': '<svg onload=alert(1)>text', 'category': 'poll'}}
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(f'PR_{self.CID}', A('author'))
+        self.assertEqual(self.db.one('SELECT description FROM proposals WHERE id = ?', (proposal,))['description'], 'text')
+
+    def test_proposal_text_is_capped(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        self.ipfs[self.CID] = {'data': {'title': 'T' * 900, 'description': 'D' * 60000, 'category': 'poll'}}
+        self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT title, description FROM proposals')
+        self.assertEqual((len(row['title']), len(row['description'])), (500, 50000))
+
+
+class PlainText(unittest.TestCase):
+    @unittest.skipIf(tracker is None, 'tracker dependencies not installed')
+    def test_html_is_removed_and_what_is_left_cannot_open_a_tag(self):
+        clean = lambda text: tracker.plain_text(text, 1000)
+        self.assertEqual(clean('<<script>script>alert(1)<</script>/script>'), 'alert(1)')
+        self.assertEqual(clean('<img src=x onerror=alert(1) '), '< img src=x onerror=alert(1)')
+        self.assertEqual(clean('if a<b then'), 'if a< b then')
+        self.assertEqual(clean('a < b and c > d'), 'a < b and c > d')
+        self.assertEqual(clean('<!-- note --> ok'), 'ok')
+        self.assertEqual(clean('see <https://example.com>'), 'see https://example.com')
+        self.assertEqual(clean('[x](javascript:alert(1))'), '[x](#alert(1))')
+        self.assertEqual(clean('[ref]: vbscript:x'), '[ref]: #x')
+        self.assertEqual(clean('# Title\r\n\r\n> quoted **bold**'), '# Title\n\n> quoted **bold**')
+        self.assertEqual(clean(['not', 'text']), '')
+        deep = '<' * 5000 + 'a' + '>a' * 5000
+        self.assertNotRegex(clean(deep), r'<[A-Za-z/!?]')
 
 if __name__ == '__main__':
     unittest.main()

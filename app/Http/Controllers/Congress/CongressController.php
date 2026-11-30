@@ -504,7 +504,9 @@ class CongressController extends Controller
         $proposal->original_description = $proposal->description;
         $proposal->original_ipfs_hash = $proposal->ipfs_hash;
 
-        // Update
+        // Update (stored without HTML, as every proposal text)
+        $newTitle = \App\Includes\PlainText::clean($newTitle, \App\Includes\PlainText::PROPOSAL_TITLE_MAX);
+        $newDescription = \App\Includes\PlainText::clean($newDescription, \App\Includes\PlainText::PROPOSAL_DESCRIPTION_MAX);
         $proposal->title = $newTitle ?: $proposal->title;
         $proposal->description = $newDescription ?: $proposal->description;
         $proposal->amended_at = now();

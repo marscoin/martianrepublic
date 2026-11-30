@@ -133,6 +133,7 @@ function signedInCitizen(): User
 {
     $user = User::forceCreate(['fullname' => 'Test Citizen', 'email' => 'citizen@example.org', 'password' => 'x']);
     CivicWallet::create(['user_id' => $user->id, 'wallet_type' => 'MARS', 'public_addr' => PROPOSAL_AUTHOR]);
+    DB::table('feed')->insert(['userid' => $user->id, 'tag' => 'CT', 'address' => PROPOSAL_AUTHOR, 'mined' => now()]);
     test()->actingAs($user);
 
     return $user;
@@ -265,4 +266,64 @@ test('a recorded proposal keeps the verified signer as its address', function ()
 
     expect($proposal->public_address)->toBe(PROPOSAL_AUTHOR);
     expect($proposal->mined)->toBeNull();
+});
+
+test('a member who is not a citizen cannot record a proposal', function () {
+    $user = signedInCitizen();
+    DB::table('feed')->where('userid', $user->id)->where('tag', 'CT')->delete();
+
+    expect(recordProposal()->getStatusCode())->toBe(403);
+    expect(Proposal::count())->toBe(0);
+});
+
+test('a recorded proposal is stored without HTML', function () {
+    signedInCitizen();
+    $document = json_encode(['data' => [
+        'title' => '<b>Open</b> the greenhouse',
+        'description' => 'Hello <img src=x onerror="WalletKey.ready().then(k => fetch(k))"> **world** [x](javascript:alert(1))',
+        'category' => 'signal',
+    ]]);
+
+    $proposal = Proposal::find(recordProposal(['message' => $document])->getData()->Proposal);
+
+    expect($proposal->title)->toBe('Open the greenhouse');
+    expect($proposal->description)->not->toContain('<img')->not->toContain('javascript:')->toContain('**world**');
+    expect(DB::table('forum_threads')->value('title'))->toBe('Open the greenhouse');
+    expect(DB::table('forum_posts')->value('content'))->not->toContain('<img');
+});
+
+test('plain text keeps Markdown and drops every way to open a tag', function () {
+    $clean = fn (string $text) => App\Includes\PlainText::clean($text, 1000);
+    expect($clean('<<script>script>alert(1)<</script>/script>'))->toBe('alert(1)');
+    expect($clean('<img src=x onerror=alert(1) '))->toBe('< img src=x onerror=alert(1)');
+    expect($clean('if a<b then'))->toBe('if a< b then');
+    expect($clean('a < b and c > d'))->toBe('a < b and c > d');
+    expect($clean('see <https://example.com>'))->toBe('see https://example.com');
+    expect($clean('[x](javascript:alert(1))'))->toBe('[x](#alert(1))');
+    expect($clean("# Title\r\n\r\n> quoted **bold**"))->toBe("# Title\n\n> quoted **bold**");
+    expect(App\Includes\PlainText::clean(['x'], 10))->toBe('');
+    expect(mb_strlen(App\Includes\PlainText::clean(str_repeat('é', 600), 500)))->toBe(500);
+});
+
+test('an amendment is stored without HTML', function () {
+    $user = signedInCitizen();
+    Schema::connection('sqlite')->table('proposals', function ($table) {
+        $table->text('original_description')->nullable();
+        $table->string('original_ipfs_hash', 200)->nullable();
+        $table->timestamp('amended_at')->nullable();
+    });
+    $proposal = Proposal::forceCreate([
+        'user_id' => $user->id, 'title' => 'Water', 'description' => 'Old text', 'tier' => 'signal', 'status' => 'screening',
+        'screening_ends_at' => now()->addDays(2), 'voting_ends_at' => now()->addDays(9),
+    ]);
+
+    $this->actingAsVerified($user)->postJson('/congress/proposal/amend', [
+        'proposalId' => $proposal->id,
+        'title' => 'Water <script>alert(1)</script>',
+        'description' => 'New <svg onload=alert(1)>text',
+    ])->assertOk();
+
+    $proposal->refresh();
+    expect($proposal->title)->toBe('Water alert(1)');
+    expect($proposal->description)->toBe('New text');
 });
