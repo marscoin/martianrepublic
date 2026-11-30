@@ -8,7 +8,6 @@ use App\Includes\GovernanceTiers;
 use App\Includes\LegislationRepo;
 use App\Models\Citizen;
 use App\Models\CivicWallet;
-use App\Models\Feed;
 use App\Models\HDWallet;
 use App\Models\Post;
 use App\Models\Profile;
@@ -17,6 +16,7 @@ use App\Models\Publication;
 use App\Models\RetiredAddress;
 use App\Models\Thread;
 use App\Models\User;
+use App\Services\ApplicationRejections;
 use App\Services\CivicTransactionVerifier;
 use App\Services\PendingCivicRecords;
 use Illuminate\Http\Request;
@@ -637,75 +637,29 @@ class ApiController extends Controller
     /**
      * A citizen flags an applicant's picture or video as unusable: the link
      * is cleared so the applicant uploads it again, and the rejection is
-     * posted in the forum. Only for applicants, never an existing citizen,
-     * and never one's own application.
+     * recorded, posted in the forum and mailed to the applicant. Only for
+     * applicants, never an existing citizen, and never one's own
+     * application. The app does the same through POST /api/applications/reject.
      */
-    public function rejectApplication(Request $request)
+    public function rejectApplication(Request $request, ApplicationRejections $rejections)
     {
-        $user = Auth::user();
-        $reporter = Citizen::where('userid', '=', $user->id)->first();
-
-        $rejectionReasons = [
-            'avatar_link' => 'Missing Personal Image',
-            'liveness_link' => 'Incomplete Video',
-            'duplicate' => 'Duplicate Entry',
-        ];
-
-        if ($user->status === 'inactive' || ! $this->isCitizen((int) $user->id)) {
-            return response()->json(['error' => 'Unauthorized access.'], 403);
-        }
-
         $applicantUserId = $request->input('applicantUserId');
         $fieldToUpdate = $request->input('field');
 
         // Validate the field to update
-        if (! in_array($fieldToUpdate, ['avatar_link', 'liveness_link'], true)) {
+        if (! is_string($fieldToUpdate) || ! isset(ApplicationRejections::PARTS[$fieldToUpdate])) {
             return response()->json(['error' => 'Invalid field specified.'], 400);
         }
         if (! is_scalar($applicantUserId) || ! ctype_digit((string) $applicantUserId)) {
             return response()->json(['error' => 'Invalid applicant.'], 400);
         }
-        $applicantUserId = (int) $applicantUserId;
 
-        // Only an open application: someone who applied and is not (yet) a citizen.
-        $applicantProfile = Profile::where('userid', $applicantUserId)->first();
-        $applicant = Citizen::where('userid', '=', $applicantUserId)->first();
-        if ($applicantUserId === (int) $user->id || ! $applicantProfile || (int) $applicantProfile->has_application !== 1
-            || ! $applicant || $this->isCitizen($applicantUserId)) {
-            Log::warning('Application rejection refused: not an open application', ['reporter' => $user->id, 'target' => $applicantUserId, 'field' => $fieldToUpdate]);
-
-            return response()->json(['error' => 'Only an open application can be rejected.'], 403);
-        }
-
-        // Update the citizen table, setting the specified field to NULL for the applicant
-        Citizen::where('userid', $applicantUserId)->update([$fieldToUpdate => null]);
-
-        $applicantAddress = $applicant->public_address ?: 'Unknown';
-        Log::warning('Application rejected', ['reporter' => $user->id, 'applicant' => $applicantUserId, 'field' => $fieldToUpdate]);
-
-        $content = "The application of {$applicantAddress} has been rejected due to ".$rejectionReasons[$fieldToUpdate].'.';
-
-        $fullname = $reporter ? ($reporter->firstname.' '.$reporter->lastname) : $user->fullname;
-        Post::create([
-            'thread_id' => 27,
-            'author_id' => $user->id,
-            'content' => $content,
-            'authorName' => $fullname,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        return response()->json(['success' => 'Application has been rejected and recorded.']);
-    }
-
-    /**
-     * A citizen as the chain tracker counts them: a mined citizenship
-     * record, or the profile flag the tracker sets.
-     */
-    private function isCitizen(int $userId): bool
-    {
-        return Feed::where('userid', $userId)->where('tag', 'CT')->whereNotNull('mined')->exists()
-            || (int) Profile::where('userid', $userId)->value('citizen') === 1;
+        return match ($rejections->reject(Auth::user(), (int) $applicantUserId, $fieldToUpdate)) {
+            ApplicationRejections::NOT_A_CITIZEN => response()->json(['error' => 'Unauthorized access.'], 403),
+            ApplicationRejections::OWN_APPLICATION, ApplicationRejections::NOT_OPEN => response()->json(['error' => 'Only an open application can be rejected.'], 403),
+            ApplicationRejections::ALREADY_SENT_BACK => response()->json(['success' => 'This application was already sent back for that reason.']),
+            default => response()->json(['success' => 'Application has been rejected and recorded.']),
+        };
     }
 
     /**

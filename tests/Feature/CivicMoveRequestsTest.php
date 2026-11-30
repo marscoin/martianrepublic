@@ -45,6 +45,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
         '2026_11_30_000003_create_retired_addresses_table.php',
         '2026_11_30_000004_create_civic_move_requests_tables.php',
+        '2026_11_30_000008_create_application_rejections_table.php',
     ] as $file) {
         (require database_path('migrations/'.$file))->up();
     }
@@ -330,6 +331,24 @@ test('an applicant without a photo is not listed to endorse', function () {
     $items = $this->actingAs($me['user'], 'sanctum')->getJson('/api/civic/todo')->assertOk()->json();
 
     expect(collect($items)->pluck('ref')->all())->toBe([$withPhoto['address']]);
+});
+
+test('an applicant whose video was sent back is not listed to endorse until they record it again', function () {
+    $me = mover('Yanina');
+    $ada = applicantFor('Ada');
+    $bob = applicantFor('Bob');
+    foreach ([$ada, $bob] as $who) {
+        Citizen::where('userid', $who['user']->id)->update(['liveness_link' => null]);
+        DB::table('application_rejections')->insert([
+            'applicant_user_id' => $who['user']->id, 'field' => 'liveness_link', 'reason' => 'Video is missing or incomplete',
+            'reporter_user_id' => $me['user']->id, 'created_at' => now(),
+        ]);
+    }
+    Citizen::where('userid', $bob['user']->id)->update(['liveness_link' => 'https://ipfs.marscoin.org/ipfs/QmNewVideo']);
+
+    $items = $this->actingAs($me['user'], 'sanctum')->getJson('/api/civic/todo')->assertOk()->json();
+
+    expect(collect($items)->pluck('ref')->all())->toBe([$bob['address']]);
 });
 
 test('the to-do list is sorted by due time: the move after the vote when the vote closes first', function () {

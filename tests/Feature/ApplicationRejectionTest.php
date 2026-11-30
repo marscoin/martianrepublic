@@ -3,14 +3,18 @@
 /**
  * /api/rejection: a citizen clears an applicant's picture or video so they
  * upload it again. Only for open applications, never an existing citizen.
+ * The app's POST /api/applications/reject shares it (ApplicationSentBackTest).
  */
 
+use App\Mail\ApplicationSentBackMail;
+use App\Models\ApplicationRejection;
 use App\Models\Citizen;
 use App\Models\Feed;
 use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Tests\CreatesTestDatabase;
 use Tests\TestCase;
 
@@ -19,6 +23,8 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
     $this->createCitizenTable();
     $this->createFeedTable();
     (require database_path('migrations/2025_01_26_202544_create_forum_posts_table.php'))->up();
+    (require database_path('migrations/2026_11_30_000008_create_application_rejections_table.php'))->up();
+    Mail::fake();
 });
 
 function registryMember(string $email, string $kind): User
@@ -50,6 +56,31 @@ test('a citizen clears an applicant\'s picture and the rejection is posted', fun
     expect(Citizen::where('userid', $applicant->id)->value('avatar_link'))->toBeNull();
     expect(Citizen::where('userid', $applicant->id)->value('liveness_link'))->not->toBeNull();
     expect(DB::table('forum_posts')->where('author_id', $citizen->id)->count())->toBe(1);
+});
+
+test('the rejection is recorded for the applicant\'s status, and the applicant is emailed', function () {
+    $citizen = registryMember('citizen@example.com', 'citizen');
+    $applicant = registryMember('applicant@example.com', 'applicant');
+
+    reject($this, $citizen, $applicant->id, 'liveness_link')->assertOk();
+
+    expect(ApplicationRejection::sole()->only(['applicant_user_id', 'field', 'reason', 'reporter_user_id']))->toBe([
+        'applicant_user_id' => $applicant->id, 'field' => 'liveness_link', 'reason' => 'Video is missing or incomplete', 'reporter_user_id' => $citizen->id,
+    ]);
+    expect(DB::table('forum_posts')->value('content'))->toEndWith('has been rejected due to Incomplete Video.');
+    Mail::assertSent(ApplicationSentBackMail::class, fn ($mail) => $mail->hasTo('applicant@example.com') && $mail->part === 'video');
+});
+
+test('rejecting a part again before a new upload posts and mails nothing new', function () {
+    $citizen = registryMember('citizen@example.com', 'citizen');
+    $applicant = registryMember('applicant@example.com', 'applicant');
+
+    reject($this, $citizen, $applicant->id)->assertOk();
+    reject($this, $citizen, $applicant->id)->assertOk();
+
+    expect(ApplicationRejection::count())->toBe(1);
+    expect(DB::table('forum_posts')->count())->toBe(1);
+    Mail::assertSentCount(1);
 });
 
 test('an existing citizen\'s links cannot be cleared', function (string $kind) {

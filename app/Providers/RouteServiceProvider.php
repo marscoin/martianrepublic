@@ -77,12 +77,13 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('civic-move-request', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
         RateLimiter::for('civic-move-pin', fn (Request $request) => Limit::perHour(20)->by($request->ip()));
         RateLimiter::for('civic-todo', fn (Request $request) => Limit::perMinute(30)->by('user:'.(optional($request->user())->id ?: $request->ip())));
-        // A citizen clearing an applicant's picture or video: rare, and
-        // each one posts in the forum.
+        // A citizen clearing an applicant's picture or video, on the website
+        // or in the app: rare, and each one posts in the forum.
         RateLimiter::for('application-rejections', fn (Request $request) => [
             Limit::perMinute(3)->by('minute:'.(optional($request->user())->id ?: $request->ip())),
             Limit::perDay(20)->by('day:'.(optional($request->user())->id ?: $request->ip())),
         ]);
+        RateLimiter::for('application-status', fn (Request $request) => Limit::perMinute(30)->by('user:'.(optional($request->user())->id ?: $request->ip())));
         // Wallet calls that make the node scan its UTXO set or relay a
         // transaction. The wallet page asks for each discovered address's
         // history at once, hence the higher history limit.
