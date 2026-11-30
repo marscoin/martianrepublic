@@ -117,11 +117,12 @@ class Fetching(unittest.TestCase):
     def test_a_cid_that_failed_is_not_requested_again_for_a_while(self):
         self.gateway(FakeResponse(status=504))
         with self.assertLogs(tracker.logger, 'WARNING'):
-            self.assertIsNone(tracker.ipfs_document(CID))
-            self.assertIsNone(tracker.ipfs_document(CID))
+            for _ in range(2):
+                with self.assertRaises(tracker.IpfsUnavailable):
+                    tracker.ipfs_document(CID)
         self.assertEqual(len(self.calls), 1)
         self.clock[0] += tracker.IPFS_FAILED_SECONDS + 1
-        with self.assertLogs(tracker.logger, 'ERROR'):
+        with self.assertLogs(tracker.logger, 'ERROR'), self.assertRaises(tracker.IpfsUnavailable):
             tracker.ipfs_document(CID)
         self.assertEqual(len(self.calls), 2)
 
@@ -140,14 +141,14 @@ class BlockBudget(TrackerTestCase):
 
     def setUp(self):
         super().setUp()
-        self.saved_limits = (tracker.IPFS_FETCHES_PER_BLOCK, tracker.IPFS_MOVE_FETCHES_PER_BLOCK, tracker.get_txs, tracker.node)
+        self.saved_limits = (tracker.IPFS_FETCHES_PER_BLOCK, tracker.IPFS_MOVE_FETCHES_PER_BLOCK, tracker.get_txs, tracker.node_call)
         tracker.IPFS_FETCHES_PER_BLOCK = 2
         tracker.IPFS_MOVE_FETCHES_PER_BLOCK = 1
         self.chain = {}
         tracker.get_tx_details = self.chain.get
         self.block = []
         tracker.get_txs = lambda block_hash: list(self.block)
-        tracker.node = self.fake_node
+        tracker.node_call = self.fake_node
         self.fetched = []
         documents = self.ipfs
 
@@ -157,7 +158,7 @@ class BlockBudget(TrackerTestCase):
         tracker.fetch_ipfs_data = fetch
 
     def tearDown(self):
-        tracker.IPFS_FETCHES_PER_BLOCK, tracker.IPFS_MOVE_FETCHES_PER_BLOCK, tracker.get_txs, tracker.node = self.saved_limits
+        tracker.IPFS_FETCHES_PER_BLOCK, tracker.IPFS_MOVE_FETCHES_PER_BLOCK, tracker.get_txs, tracker.node_call = self.saved_limits
         super().tearDown()
 
     def fake_node(self, method, *args):
@@ -244,7 +245,7 @@ class BlockBudget(TrackerTestCase):
         self.send('SP_QmPost', A('poster'))
         with self.assertLogs(tracker.logger, 'WARNING'):
             tracker.process_block_transactions(self.db, self.db, 'blockhash', 100, MINED)
-        tracker.node = lambda method, *args: {'confirmations': -1, 'time': 0} if method == 'getblockheader' else None
+        tracker.node_call = lambda method, *args: {'confirmations': -1, 'time': 0} if method == 'getblockheader' else None
         tracker.drain_record_queue(self.db, self.db)
         self.assertEqual([row['status'] for row in self.queue()], ['dropped'])
         self.assertEqual(self.feed('SP'), [])
@@ -256,11 +257,11 @@ class TrackerState(TrackerTestCase):
 
     def setUp(self):
         super().setUp()
-        self.saved_node = tracker.node
-        tracker.node = self.fake_node
+        self.saved_node = tracker.node_call
+        tracker.node_call = self.fake_node
 
     def tearDown(self):
-        tracker.node = self.saved_node
+        tracker.node_call = self.saved_node
         super().tearDown()
 
     @staticmethod

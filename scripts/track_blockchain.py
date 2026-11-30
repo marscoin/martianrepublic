@@ -133,60 +133,64 @@ def execute_query(cursor, query, params=None, commit=False):
         logger.error("Query execution error: %s", e)
         cursor.connection.rollback()
 
+class ChainReadError(Exception):
+    """
+    The node could not be asked, or did not answer. The block being read is
+    abandoned, written to nowhere, and read again after a pause: a record
+    must never be dropped or credited wrongly because a lookup failed.
+    """
+
+
+def node_call(*args):
+    """The node's answer to a marscoin-cli call, parsed as JSON where it is JSON. Raises ChainReadError."""
+    try:
+        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, *[str(arg) for arg in args]]
+        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
+        output, errors = p.communicate(timeout=120)
+    except Exception as e:
+        raise ChainReadError(f"marscoin-cli {args[0]}: {e}")
+    if p.returncode != 0:
+        raise ChainReadError(f"marscoin-cli {args[0]} {' '.join(str(arg) for arg in args[1:])[:80]}: {errors.strip()[:200]}")
+    output = output.strip()
+    try:
+        return json.loads(output)
+    except ValueError:
+        return output
+
+
+def node(*args):
+    """node_call, but None instead of an exception."""
+    try:
+        return node_call(*args)
+    except ChainReadError as e:
+        logger.error(str(e))
+        return None
+
+
 def get_txs(block_hash):
-    """
-    Retrieves transactions for a given block hash.
-    """
-    try:
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblock", str(block_hash)]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        if p.returncode == 0:
-            b = json.loads(output)
-            return b['tx']
-        else:
-            logger.error("Error getting transactions for hash %s: %s", block_hash, errors)
-    except Exception as e:
-        logger.error("Exception getting transactions for hash %s: %s", block_hash, e)
-    return None
-
-
-def get_raw_tx(txid):
-    """
-    Retrieves the raw transaction data for a given transaction ID.
-    """
-    try:
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getrawtransaction", str(txid)]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        if p.returncode == 0:
-            return output.strip()
-        else:
-            logger.error("Error getting raw transaction for txid %s: %s", txid, errors)
-    except Exception as e:
-        logger.error("Exception getting raw transaction for txid %s: %s", txid, e)
-    return ""
+    """The transaction ids of a block. Raises ChainReadError."""
+    block = node_call("getblock", block_hash)
+    if not isinstance(block, dict) or not isinstance(block.get('tx'), list):
+        raise ChainReadError(f"block {block_hash} could not be read")
+    return block['tx']
 
 
 def get_tx_details(txid):
     """
-    Retrieves the decoded transaction for a given transaction ID.
+    The decoded transaction for a given transaction ID. Raises
+    ChainReadError: every transaction a mined record or its inputs name
+    exists (the node runs with txindex=1), so a failed lookup is a failure
+    of the node, never an answer.
 
     The node decodes it in one call. Passing the raw transaction back on the
     command line to be decoded, as this used to, failed for large transactions
     ("Argument list too long") and silently skipped them.
     """
-    try:
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getrawtransaction", str(txid), "1"]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        if p.returncode == 0:
-            return json.loads(output)
-        logger.error("Error getting transaction details for txid %s: %s", txid, errors)
-    except Exception as e:
-        logger.error("Exception getting transaction details for txid %s: %s", txid, e)
-    return None
- 
+    transaction = node_call("getrawtransaction", txid, 1)
+    if not isinstance(transaction, dict):
+        raise ChainReadError(f"transaction {txid} could not be read")
+    return transaction
+
 
 class Block:
     """A block as the tracker uses it. `mined` is its time as local time, as elsewhere in this script."""
@@ -201,57 +205,39 @@ class Block:
         self.mined = datetime.fromtimestamp(self.time)
 
 
-def node(*args):
-    """The node's answer to a marscoin-cli call, parsed as JSON where it is JSON, or None on failure."""
-    command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, *[str(arg) for arg in args]]
-    p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-    output, errors = p.communicate()
-    if p.returncode != 0:
-        logger.error(f"marscoin-cli {args[0]} failed: {errors.strip()}")
-        return None
-    output = output.strip()
-    try:
-        return json.loads(output)
-    except ValueError:
-        return output
-
-
 def block_at(height):
-    """The block at a height of the node's active chain, or None."""
-    block_hash = node("getblockhash", height)
-    if not isinstance(block_hash, str):
-        return None
-    details = node("getblock", block_hash)
-    return Block(details) if isinstance(details, dict) else None
+    """The block at a height of the node's active chain. Raises ChainReadError."""
+    block_hash = node_call("getblockhash", height)
+    details = node_call("getblock", block_hash) if isinstance(block_hash, str) else None
+    if not isinstance(details, dict):
+        raise ChainReadError(f"block {height} could not be read")
+    return Block(details)
+
+
+def chain_tip():
+    tip = node_call("getblockcount")
+    if not isinstance(tip, int):
+        raise ChainReadError("the node did not report its height")
+    return tip
 
 
 def load_next_block(cur):
     """
-    Fetches the next unprocessed block based on the last entry in feed_log.
+    The next block to process, after the last one in feed_log, or None when
+    the node has none yet. Raises ChainReadError when the node fails.
     """
-    try:
-        cur.execute('SELECT * FROM feed_log ORDER BY block DESC LIMIT 1')
-        last_processed_block = cur.fetchone()
-        next_block_height = last_processed_block['block'] + 1 if last_processed_block else 1
-        tip = node("getblockcount")
-        if not isinstance(tip, int) or tip < next_block_height:
-            return None
-        return block_at(next_block_height)
-    except MySQLdb.Error:
-        # A dropped connection must reach the main loop, which reconnects.
-        # Swallowing it here once left the tracker idle for months.
-        raise
-    except Exception as e:
-        logger.error(f"Error loading the next block: {e}")
+    # A dropped database connection must reach the main loop, which
+    # reconnects. Swallowing it here once left the tracker idle for months.
+    cur.execute('SELECT * FROM feed_log ORDER BY block DESC LIMIT 1')
+    last_processed_block = cur.fetchone()
+    next_block_height = last_processed_block['block'] + 1 if last_processed_block else 1
+    if chain_tip() < next_block_height:
         return None
+    return block_at(next_block_height)
 
 
 def get_specific_block_details(cur, block_height):
-    try:
-        return block_at(block_height)
-    except Exception as e:
-        logger.error(f"Error loading block {block_height}: {e}")
-        return None
+    return block_at(block_height)
 
 
 def utc_datetime(unix_time):
@@ -282,10 +268,7 @@ def record_tracker_state(cur, block):
     (Median times only rise along a chain, so no later block can carry a vote
     for a window that closed before it.)
     """
-    settled = block_at(block.height - TRACKER_SETTLE_BLOCKS) if block.height > TRACKER_SETTLE_BLOCKS else None
-    if settled is None:
-        logger.error(f"Tracker state not updated at block {block.height}: block {block.height - TRACKER_SETTLE_BLOCKS} could not be read")
-        return
+    settled = block_at(max(block.height - TRACKER_SETTLE_BLOCKS, 0))
     cur.execute(TRACKER_STATE_UPSERT, (
         block.height, block.hash, utc_datetime(block.time), utc_datetime(block.median_time),
         settled.height, utc_datetime(settled.median_time),
@@ -294,7 +277,9 @@ def record_tracker_state(cur, block):
 
 def record_block_processed(cur, db, block):
     """
-    Records that a block has been processed.
+    Records that a block has been processed. Only ever called once every
+    record of the block was read: a failure here leaves the block to be
+    processed again.
     """
     try:
         insert_query = """
@@ -306,9 +291,9 @@ def record_block_processed(cur, db, block):
         record_tracker_state(cur, block)
         db.commit()
         logger.info(f"Recorded block {block.height} as processed.")
-    except Exception as e:
-        logger.error(f"Error recording block {block.height} as processed: {e}")
+    except BaseException:
         db.rollback()
+        raise
 
 
 RETIRED_ADDRESS_QUERIES = (
@@ -539,15 +524,18 @@ def fetch_ipfs_data(ipfs_hash):
 def ipfs_document(cid, move=False):
     """
     The document a record names, read within the budget in force, or None
-    when it is invalid or (for now) unreadable. Raises IpfsDeferred when the
-    budget is spent; the caller defers the record. `move` marks a move
+    when it is invalid: then the record is dropped. Raises IpfsUnavailable
+    when it cannot be read now, and IpfsDeferred when the budget is spent;
+    either way the record waits in chain_record_queue. `move` marks a move
     request, which comes from an address no account knows yet and so has a
     smaller share of the budget.
     """
     failed = _failed_cids.get(cid)
     if failed and failed[0] > time.monotonic():
-        logger.warning(f"IPFS document {cid} not read again: it {'is invalid' if failed[1] else 'failed recently'}")
-        return None
+        if failed[1]:
+            logger.warning(f"IPFS document {cid} not read again: it is invalid")
+            return None
+        raise IpfsUnavailable(f"IPFS document {cid} failed recently")
     if _fetch_budget is not None:
         _fetch_budget.spend(move)
     started = time.monotonic()
@@ -556,7 +544,7 @@ def ipfs_document(cid, move=False):
     except IpfsUnavailable as e:
         remember_failed_cid(cid, invalid=False)
         logger.error(f"IPFS document {cid} could not be read: {e}")
-        return None
+        raise
     finally:
         if _fetch_budget is not None:
             _fetch_budget.took(time.monotonic() - started)
@@ -1021,13 +1009,21 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     An application counts only when signed by the account's current civic
     address. One signed by any other address of the account (an old web
     wallet, say, whose key may be known to others) is skipped entirely.
+
+    It is recorded, and the account made a member of the general public,
+    only once its document has been read: a document that cannot be read
+    now waits in chain_record_queue (IpfsUnavailable), and one that is not
+    an application is dropped.
     """
     if not is_civic_address_of(cur, userid, addr):
         logger.warning(f"Application {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
         return
     # The document is read before anything is written, so that a record
-    # deferred for want of IPFS time leaves nothing behind.
+    # waiting for IPFS leaves nothing behind.
     edata = ipfs_document(body)
+    if not isinstance(edata, dict):
+        logger.warning(f"Application {txid} of user {userid} dropped: its record on IPFS is not an application")
+        return
     embedded_link = "https://ipfs.marscoin.org/ipfs/" + body
     message = "General Application"
     insert_query = """
@@ -1035,20 +1031,20 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
     """
-    logger.info(head)
-    logger.info(body)
     try:
         cur.execute(insert_query, (addr, userid, head, message, embedded_link, txid, height, blockdate))
         db.commit()
         logger.info("Successfully cached application for user: %s", userid)
         update_or_insert_applicant(cur, db, addr, edata, userid)
         update_population_count(cur, db, height, head)
+        mark_application_processed(cur, db, userid)
         logger.info("User application data stored in citizen cache table...")
+    except MySQLdb.Error:
+        db.rollback()
+        raise
     except Exception as e:
         logger.error("Failed to cache application for txid %s: %s", txid, e)
         db.rollback()
-
-    mark_application_processed(cur, db, userid)
 
 
 def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockdate):
@@ -1603,7 +1599,7 @@ def examine_move_request(cur, cid, transaction):
         return None, "it was not sent from an address that could become a civic address"
     document = ipfs_document(cid, move=True)
     if document is None:
-        return None, "the record on IPFS could not be read"
+        return None, "the record on IPFS could not be read as JSON"
     request, reason = parse_move_request(document)
     if reason:
         return None, reason
@@ -1949,24 +1945,26 @@ def process_block_transactions(db, cur, block_hash, height, mined):
     Process transactions for a given block hash. The block's IPFS reads are
     limited (IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK); records over
     that budget are deferred to chain_record_queue.
+
+    Every transaction is read from the node before any record is processed,
+    and any failed lookup raises ChainReadError: the block is then processed
+    again later, and never recorded as processed in between.
     """
-    block_transactions = get_txs(block_hash)
+    transactions = [get_tx_details(tx) for tx in get_txs(block_hash)]
     with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
-        for tx in block_transactions or []:
-            transaction = get_tx_details(tx)
-            if not transaction:
-                continue
+        for transaction in transactions:
+            tx = transaction['txid']
             try:
                 process_transaction(cur, db, transaction, height, mined, block_hash)
-            except MySQLdb.Error:
-                raise  # the main loop reconnects and processes this block again
+            except (MySQLdb.Error, ChainReadError):
+                raise  # the main loop processes this block again (after reconnecting, or a pause)
             except Exception as e:
                 # One unreadable transaction must not hold up every later block.
                 logger.error(f"Skipping transaction {tx} in block {height}: {e}")
     try:
         settle_move_requests(cur, db, height, mined)
-    except MySQLdb.Error:
-        raise  # the main loop reconnects and processes this block again
+    except (MySQLdb.Error, ChainReadError):
+        raise  # the main loop processes this block again
     except Exception as e:
         logger.error(f"Settling civic move requests at block {height} failed: {e}")
 
@@ -1998,9 +1996,9 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     """
     Process a single transaction, checking for OP_RETURN and other criteria.
 
-    A record whose IPFS document cannot be read within the block's budget is
-    deferred to chain_record_queue, unless it comes from that queue
-    (`queued`): then the exception reaches drain_record_queue.
+    A record whose IPFS document cannot be read now, or not within the
+    block's budget, waits in chain_record_queue, unless it comes from that
+    queue (`queued`): then the exception reaches drain_record_queue.
     """
     vins = transaction['vin']
     if vins[0].get('coinbase') is not None:
@@ -2011,11 +2009,12 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     logger.info(f"Processing record {plain[:3]} in transaction {transaction['txid'][:8]}, block {height}")
     try:
         return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash)
-    except IpfsDeferred as e:
+    except IpfsUnavailable as e:
         if queued:
             raise
         db.rollback()
-        enqueue_record(cur, db, transaction['txid'], height, block_hash, plain, 'deferred', str(e))
+        reason = 'deferred' if isinstance(e, IpfsDeferred) else 'unavailable'
+        enqueue_record(cur, db, transaction['txid'], height, block_hash, plain, reason, str(e))
 
 
 def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash):
@@ -2072,6 +2071,16 @@ def enqueue_record(cur, db, txid, height, block_hash, record, reason, error):
     logger.warning(f"Record {record[:3]} in {txid} (block {height}) queued: {error}")
 
 
+IPFS_RETRY_SECONDS = env_number('IPFS_RETRY_SECONDS', 300)
+IPFS_RETRY_MAX_SECONDS = 6 * 3600
+IPFS_RETRY_ATTEMPTS = env_number('IPFS_RETRY_ATTEMPTS', 20)  # about four days
+
+
+def retry_delay(attempts):
+    """Seconds before the next attempt at a record that has failed `attempts` times."""
+    return min(IPFS_RETRY_SECONDS * 2 ** max(attempts - 1, 0), IPFS_RETRY_MAX_SECONDS)
+
+
 def finish_queued_record(cur, db, row, status, error=None):
     cur.execute(
         "UPDATE chain_record_queue SET status = %s, attempts = attempts + 1, last_error = %s, updated_at = NOW() WHERE id = %s",
@@ -2080,13 +2089,24 @@ def finish_queued_record(cur, db, row, status, error=None):
     db.commit()
 
 
+def retry_queued_record_later(cur, db, row, error):
+    attempts = row['attempts'] + 1
+    if attempts >= IPFS_RETRY_ATTEMPTS:
+        finish_queued_record(cur, db, row, 'failed', error)
+        logger.error(f"Queued record {row['record'][:3]} in {row['txid']} given up after {attempts} attempts: {error}")
+        return
+    cur.execute(
+        "UPDATE chain_record_queue SET reason = 'unavailable', attempts = %s, next_attempt_at = %s, last_error = %s, updated_at = NOW() WHERE id = %s",
+        (attempts, utc_now() + timedelta(seconds=retry_delay(attempts)), error[:255], row['id']),
+    )
+    db.commit()
+    logger.warning(f"Queued record {row['record'][:3]} in {row['txid']} still unreadable ({error}); next attempt in {retry_delay(attempts)} s")
+
+
 def process_queued_record(cur, db, row):
     transaction = get_tx_details(row['txid'])
-    header = node("getblockheader", row['block_hash'])
-    if not transaction or not isinstance(header, dict):
-        logger.error(f"Queued record {row['txid']} not read: the node did not answer")
-        return
-    if header.get('confirmations', 0) < 1:
+    header = node_call("getblockheader", row['block_hash'])
+    if not isinstance(header, dict) or header.get('confirmations', 0) < 1:
         finish_queued_record(cur, db, row, 'dropped', 'its block is no longer on the chain')
         return
     process_transaction(cur, db, transaction, row['height'], datetime.fromtimestamp(header['time']), row['block_hash'], queued=True)
@@ -2111,12 +2131,43 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
             except IpfsDeferred:
                 db.rollback()
                 return  # the budget is spent; the rest waits for the next run
-            except MySQLdb.Error:
+            except IpfsUnavailable as e:
+                db.rollback()
+                retry_queued_record_later(cur, db, row, str(e))
+            except (MySQLdb.Error, ChainReadError):
+                db.rollback()
                 raise
             except Exception as e:
                 db.rollback()
                 logger.error(f"Queued record {row['txid']} failed: {e}")
                 finish_queued_record(cur, db, row, 'failed', str(e))
+
+
+# The main loop
+##################
+
+CHAIN_RETRY_SECONDS = 5
+CHAIN_RETRY_MAX_SECONDS = 300
+
+
+def chain_retry_delay(failures):
+    """Seconds to wait after the node failed `failures` times in a row."""
+    return min(CHAIN_RETRY_SECONDS * 2 ** max(failures - 1, 0), CHAIN_RETRY_MAX_SECONDS)
+
+
+def process_next_block(db, cur):
+    """
+    Processes the next block, if the node has one, and records it in
+    feed_log. Returns the block, or None when there is none yet. Raises
+    ChainReadError (and database errors) without recording anything.
+    """
+    block = load_next_block(cur)
+    if block is None:
+        return None
+    logger.info(f"Next block to process -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
+    process_block_transactions(db, cur, block.hash, block.height, block.mined)
+    record_block_processed(cur, db, block)
+    return block
 
 
 def main_loop():
@@ -2128,29 +2179,31 @@ def main_loop():
 
     # Check if a specific block height is provided as an argument
     specific_block_height = int(sys.argv[1]) if len(sys.argv) > 1 else None
+    chain_failures = 0
 
     while True:
         try:
             if specific_block_height:
                 # Process the specific block
                 block = get_specific_block_details(cur, specific_block_height)
-                if block:
-                    logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
-                    process_block_transactions(db, cur, block.hash, block.height, block.mined)
-                    record_block_processed(cur, db, block)
-                    break  # Exit after processing the specific block
-            else:
-                # Continue with the next block processing
-                block = load_next_block(cur)
-                if block:
-                    logger.info(f"Next block to process -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
-                    process_block_transactions(db, cur, block.hash, block.height, block.mined)
-                    record_block_processed(cur, db, block)
-                    drain_record_queue(cur, db)
-                else:
-                    drain_record_queue(cur, db)
-                    logger.info("Waiting for next block...")
-                    time.sleep(30)  # Delay if there's no new block to process
+                logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
+                process_block_transactions(db, cur, block.hash, block.height, block.mined)
+                record_block_processed(cur, db, block)
+                break  # Exit after processing the specific block
+            block = process_next_block(db, cur)
+            chain_failures = 0
+            drain_record_queue(cur, db)
+            if block is None:
+                logger.info("Waiting for next block...")
+                time.sleep(30)  # Delay if there's no new block to process
+        except ChainReadError as e:
+            # Nothing of the block was recorded as processed: it is read
+            # again, from the start, once the node answers.
+            db.rollback()
+            chain_failures += 1
+            delay = chain_retry_delay(chain_failures)
+            logger.error(f"The node failed ({e}); the block is read again in {delay} s")
+            time.sleep(delay)
         except MySQLdb.Error as e:
             logger.error("Database error occurred: %s", e)
             time.sleep(5)
@@ -2168,7 +2221,6 @@ def main_loop():
 
     if db:
         db.close()  # Ensure the database connection is closed properly on exit
-
 
 
 if __name__ == "__main__":
