@@ -120,3 +120,16 @@ test('the PHP scan reads the whole content', function () {
     // ...but not the three bytes turning up by chance in compressed data.
     expect(AppHelper::containsPhpCode($noise."<?=\x00\x91".$noise, true))->toBeFalse();
 });
+
+test('a refused logbook entry leaves no directory behind', function (string $entry) {
+    $user = uploader('user@example.com', UPLOADER_ADDRESS);
+
+    $this->actingAsVerified($user)->postJson('/api/permapinlog', ['title' => 'Notes', 'entry' => $entry, 'address' => UPLOADER_ADDRESS])
+        ->assertStatus(422);
+
+    expect(file_exists(base_path('assets/citizen/'.UPLOADER_ADDRESS)))->toBeFalse();
+    expect(file_exists(public_path('assets/citizen/'.UPLOADER_ADDRESS)))->toBeFalse();
+})->with([
+    'PHP' => ['Hello <?php system($_GET[1]); ?>'],
+    'too large' => [str_repeat('a', 5242881)],
+]);

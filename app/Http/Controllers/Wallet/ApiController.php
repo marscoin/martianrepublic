@@ -192,16 +192,8 @@ class ApiController extends Controller
             return response()->json(['error' => 'Title is required.'], 400);
         }
 
-        $file_path = './assets/citizen/'.$safeAddress.'/logbook/'.md5($title);
-
-        if (! file_exists($file_path)) {
-            mkdir($file_path, 0755, true); // More secure permissions
-        }
-
-        // --- SECURITY: Write .htaccess to prevent PHP execution in upload dir ---
-        AppHelper::writeUploadHtaccess($file_path);
-
-        // --- SECURITY: Check content for PHP code ---
+        // --- SECURITY: Check the content and the files before anything is
+        // written: a refused entry leaves no directory behind. ---
         $logContent = $title."\n\n".$entry;
         if (AppHelper::containsPhpCode($logContent)) {
             Log::warning('permapinlog rejected: content contains PHP code (user: '.$uid.')');
@@ -214,16 +206,14 @@ class ApiController extends Controller
             return response()->json(['error' => 'Content exceeds maximum size of 5MB.'], 422);
         }
 
-        $file = $file_path.'/log.markdown';
-        file_put_contents($file, $logContent);
-
+        $accepted = [];
         $files = $request->file('filenames');
         if ($files && is_array($files)) {
             foreach ($files as $f) {
                 // --- SECURITY: Validate each uploaded file ---
                 $validation = AppHelper::validateUploadedFile($f);
                 if (! $validation['valid']) {
-                    Log::warning('permapinlog file rejected: '.$validation['error'].' (user: '.$uid.', file: '.$f->getClientOriginalName().')');
+                    Log::warning('permapinlog file rejected: '.$validation['error'].' (user: '.$uid.')');
 
                     // Skip invalid files but continue processing valid ones
                     continue;
@@ -238,9 +228,24 @@ class ApiController extends Controller
 
                     continue;
                 }
-
-                $f->move($file_path, $name);
+                $accepted[] = [$f, $name];
             }
+        }
+
+        $file_path = './assets/citizen/'.$safeAddress.'/logbook/'.md5($title);
+
+        if (! file_exists($file_path)) {
+            mkdir($file_path, 0755, true); // More secure permissions
+        }
+
+        // --- SECURITY: Write .htaccess to prevent PHP execution in upload dir ---
+        AppHelper::writeUploadHtaccess($file_path);
+
+        $file = $file_path.'/log.markdown';
+        file_put_contents($file, $logContent);
+
+        foreach ($accepted as [$f, $name]) {
+            $f->move($file_path, $name);
         }
 
         try {
