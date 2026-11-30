@@ -762,7 +762,7 @@ def utc_timestamp(value):
 
 #Caching functions
 ##################
-def cache_vote(cur, db, head, body, transaction, height, mined):
+def cache_vote(cur, db, head, body, transaction, height, mined, median_time=None):
     """
     Count an anonymous vote if, and only if, it satisfies the rules in
     vote_validation: it spends a ballot issued to citizens, voting is open,
@@ -776,6 +776,10 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
     transaction: The decoded vote transaction.
     height: The block height at which the vote was mined.
     mined: The time the block was mined (local time, as elsewhere in this script).
+    median_time: The block's median time (Unix), which decides whether voting
+        was open. A miner sets a block's own time within wide limits; the
+        median of the last 11 blocks it cannot move, and it only rises.
+        (Without it, as in tests that pass none, the block time is used.)
     """
     txid = transaction['txid']
     vote = vote_validation.VOTE_TAGS.get(head)
@@ -800,7 +804,8 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
 
     opens_at = utc_timestamp(proposal['screening_ends_at'])
     closes_at = utc_timestamp(proposal['voting_ends_at'])
-    if not vote_validation.voting_open(mined.timestamp(), opens_at, closes_at):
+    when = median_time if median_time is not None else mined.timestamp()
+    if not vote_validation.voting_open(when, opens_at, closes_at):
         logger.warning(f"Vote {txid} not counted: voting on proposal {proposal_id} was not open at block {height}")
         return
 
@@ -1858,7 +1863,7 @@ def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_ha
         process_move_vote(cur, db, addr, head, body, txid, height, blockdate)
 
 
-def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdate, block_hash):
+def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdate, block_hash, median_time=None):
     if "_" not in data:
         return
     head, body = data.split("_", 1)  # Safely unpack data with a maxsplit=1
@@ -1869,7 +1874,7 @@ def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdat
     }
     logger.info(head_messages.get(head, "Unknown operation"))
     if head in ["PRY", "PRN", "PRA"]:
-        cache_vote(cur, db, head, body, transaction, height, blockdate)
+        cache_vote(cur, db, head, body, transaction, height, blockdate, median_time)
 
 
 ################################################################################
@@ -1893,7 +1898,7 @@ BLOCK_ERRORS = (ChainReadError, MySQLdb.OperationalError, MySQLdb.InterfaceError
                 MySQLdb.InternalError, MySQLdb.NotSupportedError)
 
 
-def process_block_transactions(db, cur, block_hash, height, mined):
+def process_block_transactions(db, cur, block_hash, height, mined, median_time=None):
     """
     Processes a block's records, writing nothing durable: the caller commits
     them together with the block's feed_log row (record_block_processed), or
@@ -1914,7 +1919,7 @@ def process_block_transactions(db, cur, block_hash, height, mined):
         with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
             prefetch_documents(cur, transactions)
             for transaction in transactions:
-                process_transaction(cur, db, transaction, height, mined, block_hash)
+                process_transaction(cur, db, transaction, height, mined, block_hash, median_time=median_time)
     finally:
         _block_documents = None
     cur.execute("SAVEPOINT tracker_settle")
@@ -1980,7 +1985,7 @@ def transaction_record(transaction):
     return plain, owner_address
 
 
-def process_transaction(cur, db, transaction, height, mined, block_hash, queued=False):
+def process_transaction(cur, db, transaction, height, mined, block_hash, queued=False, median_time=None):
     """
     Process a single transaction, checking for OP_RETURN and other criteria.
 
@@ -1998,7 +2003,7 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     logger.info(f"Processing record {plain[:3]} in transaction {txid[:8]}, block {height}")
     cur.execute("SAVEPOINT tracker_record")
     try:
-        return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash)
+        return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time)
     except BLOCK_ERRORS:
         raise
     except IpfsUnavailable as e:
@@ -2016,7 +2021,7 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
         logger.error(f"Record {plain[:3]} in {txid} (block {height}) skipped: {e.__class__.__name__}: {e}")
 
 
-def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash):
+def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time=None):
     if plain.startswith("MV_"):
         # A move request is sent from the NEW address, which acts for no
         # account yet; process_move_request checks its sender itself.
@@ -2044,7 +2049,7 @@ def process_record(cur, db, plain, owner_address, transaction, height, mined, bl
         logger.info(f"Transaction initiated by: {author}")
         return analyze_embedded_data(cur, db, plain, author, transaction['txid'], height, mined, block_hash)
     logger.info("Anonymous data discovered...analyzing...")
-    return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash)
+    return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash, median_time)
 
 
 # Records waiting for their IPFS document
@@ -2107,7 +2112,8 @@ def process_queued_record(cur, db, row):
     if not isinstance(header, dict) or header.get('confirmations', 0) < 1:
         finish_queued_record(cur, db, row, 'dropped', 'its block is no longer on the chain')
         return
-    process_transaction(cur, db, transaction, row['height'], datetime.fromtimestamp(header['time']), row['block_hash'], queued=True)
+    process_transaction(cur, db, transaction, row['height'], datetime.fromtimestamp(header['time']), row['block_hash'], queued=True,
+                        median_time=header.get('mediantime'))
     finish_queued_record(cur, db, row, 'done')
     logger.info(f"Queued record {row['record'][:3]} in {row['txid']} processed")
 
@@ -2186,7 +2192,7 @@ def process_block_by_hand(db, cur, height):
         return None
     logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
     try:
-        process_block_transactions(db, cur, block.hash, block.height, block.mined)
+        process_block_transactions(db, cur, block.hash, block.height, block.mined, block.median_time)
         db.commit()
     except BaseException:
         db.rollback()
@@ -2215,7 +2221,7 @@ def process_next_block(db, cur):
     if block is None:
         return None
     logger.info(f"Next block to process -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
-    process_block_transactions(db, cur, block.hash, block.height, block.mined)
+    process_block_transactions(db, cur, block.hash, block.height, block.mined, block.median_time)
     record_block_processed(cur, db, block)
     return block
 

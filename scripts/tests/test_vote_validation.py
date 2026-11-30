@@ -174,8 +174,8 @@ class TrackerCounting(TrackerTestCase):
     def credits(self):
         return self.db.all('SELECT * FROM ballot_credits ORDER BY id')
 
-    def count(self, vote_tx, when=None, tag='PRY', cid=CID):
-        tracker.cache_vote(self.db, self.db, tag, cid, vote_tx, 3600000, when or self.during)
+    def count(self, vote_tx, when=None, tag='PRY', cid=CID, median=None):
+        tracker.cache_vote(self.db, self.db, tag, cid, vote_tx, 3600000, when or self.during, median)
 
     def test_counts_one_vote_per_ballot_of_a_citizen_issuance(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
@@ -312,6 +312,26 @@ class TrackerCounting(TrackerTestCase):
         self.assertEqual(self.votes, [])
         self.assertEqual(self.credits, [])
         self.assertIn('not confirmed on the chain', ' '.join(logs.output))
+
+    def test_the_voting_window_is_judged_by_the_blocks_median_time_not_its_own_time(self):
+        # Review L1: a miner sets a block's time within wide limits; the
+        # median of the last 11 blocks it cannot move.
+        from datetime import timezone
+        opens = datetime(2026, 11, 13, 0, 0, tzinfo=timezone.utc).timestamp()
+        closes = datetime(2026, 11, 27, 0, 0, tzinfo=timezone.utc).timestamp()
+        join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        # Block time inside the window, median time before it opened: too early.
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.count(self.chain.vote(join, 0), median=opens - 60)
+        self.assertEqual(self.votes, [])
+        # Block time after the close, median time before it: in time.
+        late_stamp = datetime.fromtimestamp(closes + 3600)
+        self.count(self.chain.vote(join, 1), when=late_stamp, median=closes - 60)
+        self.assertEqual(len(self.votes), 1)
+        # Median time at the close: too late, whatever the block's own time.
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.count(self.chain.vote(join, 2), median=closes)
+        self.assertEqual(len(self.votes), 1)
 
     def test_lifecycle_for_a_proposal_first_seen_on_chain(self):
         mined = datetime.fromtimestamp(datetime(2026, 11, 10, 0, 0, tzinfo=__import__('datetime').timezone.utc).timestamp())

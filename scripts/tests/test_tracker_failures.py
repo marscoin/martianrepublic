@@ -136,6 +136,21 @@ class NodeFailures(FailureTestCase):
         self.process_block()
         self.assertEqual(len(self.db.all('SELECT * FROM votes')), 1)
 
+    def test_a_block_is_judged_by_its_median_time_for_votes(self):
+        chain = Chain()
+        self.chain = chain.txs
+        for address in ('Malice', 'Mbob', 'Mcarol'):
+            self.user(address, citizen=True, ct_block=10)
+        # Voting closed 5 minutes before this block's own time, 5 minutes
+        # after its median time (fake_node: median = time - 600 s).
+        closes = tracker.utc_datetime(int(MINED.timestamp()) - 300)
+        self.db.insert('proposals', id=14, user_id=99, ipfs_hash=f'https://ipfs.marscoin.org/ipfs/{CID}', mined='2026-11-01 00:00:00',
+                       screening_ends_at='2026-11-13 00:00:00', voting_ends_at=closes.isoformat(sep=' '))
+        join = chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        self.block.append(chain.vote(join, 0)['txid'])
+        self.process_block()
+        self.assertEqual(len(self.db.all('SELECT * FROM votes')), 1)
+
     def test_the_pause_after_node_failures_grows_and_is_capped(self):
         self.assertEqual([tracker.chain_retry_delay(n) for n in (1, 2, 3, 4)], [5, 10, 20, 40])
         self.assertEqual(tracker.chain_retry_delay(50), tracker.CHAIN_RETRY_MAX_SECONDS)
