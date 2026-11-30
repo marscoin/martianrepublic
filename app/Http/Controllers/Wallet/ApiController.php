@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Validator;
 
 class ApiController extends Controller
 {
@@ -568,11 +569,16 @@ class ApiController extends Controller
     public function setfullname(Request $request)
     {
         $uid = Auth::user()->id;
-        $firstname = $request->input('firstname');
-        $lastname = $request->input('lastname');
-        if (! $firstname || ! $lastname) {
-            return response()->json(['error' => 'First and last name are required.'], 400);
+        // The citizen record holds at most 50 characters for each name.
+        $names = Validator::make($request->only('firstname', 'lastname'), [
+            'firstname' => ['required', 'string', 'max:50', 'regex:/^[^\p{Cc}]+$/u'],
+            'lastname' => ['required', 'string', 'max:50', 'regex:/^[^\p{Cc}]+$/u'],
+        ]);
+        if ($names->fails()) {
+            return response()->json(['error' => 'First and last name are required, at most 50 characters each.'], 400);
         }
+        $firstname = trim($request->input('firstname'));
+        $lastname = trim($request->input('lastname'));
 
         $fullname = $firstname.' '.$lastname;
 
@@ -601,6 +607,14 @@ class ApiController extends Controller
     public function cacheonboarding(Request $request)
     {
         $uid = Auth::user()->id;
+        // As long as the citizen record's columns allow.
+        $fields = Validator::make($request->only('shortbio', 'displayname'), [
+            'shortbio' => ['nullable', 'string', 'max:800'],
+            'displayname' => ['nullable', 'string', 'max:50', 'regex:/^[^\p{Cc}]*$/u'],
+        ]);
+        if ($fields->fails()) {
+            return response()->json(['error' => 'The display name can be at most 50 characters and the short bio at most 800.'], 422);
+        }
         $shortbio = $request->input('shortbio');
         $displayname = $request->input('displayname');
 

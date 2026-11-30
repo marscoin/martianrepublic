@@ -212,10 +212,10 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/api/permapinjson', [App\Http\Controllers\Wallet\ApiController::class, 'permapinjson'])->middleware('throttle:web-uploads');
     Route::post('/api/setfeed', [App\Http\Controllers\Wallet\ApiController::class, 'setfeed']);
     Route::post('/api/getTransactions', [App\Http\Controllers\Wallet\ApiController::class, 'getTransactions']);
-    Route::post('/api/setfullname', [App\Http\Controllers\Wallet\ApiController::class, 'setfullname']);
+    Route::post('/api/setfullname', [App\Http\Controllers\Wallet\ApiController::class, 'setfullname'])->middleware('throttle:10,1');
     Route::post('/api/closewallet', [App\Http\Controllers\Wallet\ApiController::class, 'closewallet']);
     Route::post('/api/cacheproposal', [App\Http\Controllers\Wallet\ApiController::class, 'cacheproposal']);
-    Route::post('/api/cacheonboarding', [App\Http\Controllers\Wallet\ApiController::class, 'cacheonboarding']);
+    Route::post('/api/cacheonboarding', [App\Http\Controllers\Wallet\ApiController::class, 'cacheonboarding'])->middleware('throttle:10,1');
     Route::post('/api/removelog', [App\Http\Controllers\Wallet\ApiController::class, 'removepinlog'])->middleware('throttle:10,1');
     Route::post('/api/rejection', [App\Http\Controllers\Wallet\ApiController::class, 'rejectApplication'])->middleware('throttle:application-rejections');
     Route::post('/api/balance', [App\Http\Controllers\Wallet\ApiController::class, 'getBalance']);
