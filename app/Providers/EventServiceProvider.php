@@ -2,9 +2,12 @@
 
 namespace App\Providers;
 
+use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Listeners\SendEmailVerificationNotification;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 
 class EventServiceProvider extends ServiceProvider
@@ -27,6 +30,13 @@ class EventServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        //
+        // Every web sign-in (password, QR hand-off, remember-me cookie) notes
+        // when it happened, for EnforceSessionEpoch.
+        Event::listen(Login::class, function (Login $event) {
+            $guard = Auth::guard($event->guard);
+            if ($guard instanceof SessionGuard) {
+                $guard->getSession()->put('auth_since', now()->getTimestamp());
+            }
+        });
     }
 }

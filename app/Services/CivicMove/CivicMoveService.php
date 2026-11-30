@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 /**
  * Moves an account's civic identity to a new address made in the app.
@@ -217,8 +218,8 @@ class CivicMoveService
 
                 $open->update(['status' => CivicMove::CONFIRMED, 'confirmed_at' => now()]);
 
-                // End every app session, including any opened with the old key.
-                User::find($uid)?->tokens()->delete();
+                // End every app and web session, including any opened with the old key.
+                $this->endSessions($uid);
 
                 return CivicMove::CONFIRMED;
             });
@@ -261,12 +262,18 @@ class CivicMoveService
     {
         $move->expireIfDue();
 
-        $cancelled = CivicMove::where('id', $move->id)
-            ->whereIn('status', [CivicMove::AWAITING_EMAIL, CivicMove::EXPIRED])
-            ->update(['status' => CivicMove::CANCELLED, 'cancelled_at' => now(), 'updated_at' => now()]);
+        $cancelled = DB::transaction(function () use ($move) {
+            $cancelled = CivicMove::where('id', $move->id)
+                ->whereIn('status', [CivicMove::AWAITING_EMAIL, CivicMove::EXPIRED])
+                ->update(['status' => CivicMove::CANCELLED, 'cancelled_at' => now(), 'updated_at' => now()]);
+            if ($cancelled === 1) {
+                $this->endSessions($move->user_id);
+            }
+
+            return $cancelled;
+        });
 
         if ($cancelled === 1) {
-            User::find($move->user_id)?->tokens()->delete();
             Log::warning("Civic move refused by the account owner (\"this wasn't me\"): user {$move->user_id}, ref {$move->ref}, {$move->old_address} -> {$move->new_address}, requested from {$move->requested_ip}");
 
             return CivicMove::CANCELLED;
@@ -280,6 +287,17 @@ class CivicMoveService
         }
 
         return 'cancelled_before';
+    }
+
+    /**
+     * Signs the account out everywhere: deletes its app tokens, and ends its
+     * web sessions (session epoch, see EnforceSessionEpoch) including
+     * remember-me cookies.
+     */
+    private function endSessions(int $userId): void
+    {
+        User::find($userId)?->tokens()->delete();
+        User::where('id', $userId)->update(['session_epoch' => now(), 'remember_token' => Str::random(60)]);
     }
 
     /**
