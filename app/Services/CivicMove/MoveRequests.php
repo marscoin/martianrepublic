@@ -95,7 +95,7 @@ class MoveRequests
     /**
      * The citizen's top actions, most urgent first: move requests they have
      * not answered, proposals in their voting window they have not cast a
-     * ballot for, and applicants waiting for endorsement.
+     * ballot for, and applicants with a photo waiting for endorsement.
      */
     public function todo(User $user): array
     {
@@ -233,6 +233,8 @@ class MoveRequests
             ->whereNotNull('w.public_addr')
             ->where(fn ($q) => $q->whereNull('p.citizen')->orWhere('p.citizen', '!=', 1))
             ->whereNotExists(fn ($q) => $q->from('feed as ct')->whereColumn('ct.userid', 'f.userid')->where('ct.tag', 'CT')->whereNotNull('ct.mined'))
+            // No photo, no endorsement: citizens endorse someone whose photo they have checked.
+            ->whereExists(fn ($q) => $q->from('citizen as c')->whereColumn('c.userid', 'f.userid')->whereNotNull('c.avatar_link')->where('c.avatar_link', '!=', ''))
             ->when($endorsed, fn ($q) => $q->whereNotIn('w.public_addr', $endorsed))
             ->groupBy('f.userid', 'w.public_addr', 'p.endorse_cnt')
             ->orderByRaw('MAX(f.mined) DESC')

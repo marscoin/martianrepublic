@@ -262,9 +262,10 @@ function proposal(string $title, array $columns = []): int
     ], $columns));
 }
 
+/** An applicant whose GP record is mined; with a photo unless told otherwise. */
 function applicantFor(string $first, array $options = []): array
 {
-    $who = mover($first, ['citizen' => false] + $options);
+    $who = mover($first, ['citizen' => false] + $options + ['avatar' => 'https://ipfs.marscoin.org/ipfs/Qm'.$first]);
     (new Feed)->forceFill(['userid' => $who['user']->id, 'address' => $who['address'], 'tag' => 'GP', 'txid' => 'gp'.$who['user']->id,
         'mined' => $options['applied'] ?? '2026-11-29 00:00:00'])->save();
 
@@ -318,6 +319,17 @@ test('a citizen\'s to-do: moves to answer, proposals to vote on, applicants to e
         ['kind' => 'endorse', 'title' => 'Endorse Cyrus Example', 'detail' => 'Applied for citizenship. 1 of 2 endorsements so far.',
             'due_at' => null, 'ref' => $applicant['address']],
     ]);
+});
+
+test('an applicant without a photo is not listed to endorse', function () {
+    $me = mover('Yanina');
+    $withPhoto = applicantFor('Cyrus');
+    applicantFor('Dana', ['avatar' => null]);
+    applicantFor('Eve', ['avatar' => '']);
+
+    $items = $this->actingAs($me['user'], 'sanctum')->getJson('/api/civic/todo')->assertOk()->json();
+
+    expect(collect($items)->pluck('ref')->all())->toBe([$withPhoto['address']]);
 });
 
 test('the to-do list is sorted by due time: the move after the vote when the vote closes first', function () {
