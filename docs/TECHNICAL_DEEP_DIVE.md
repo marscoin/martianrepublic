@@ -131,6 +131,8 @@ Continuously polls marscoind for new blocks, processes transactions, and caches 
 - **PRY/PRN/PRA** - Vote Yes/No/Abstain
 - **LB** (Logbook) - Logbook entry
 - **SP** (Signed Post) - Forum post signed on-chain
+- **MV** (Civic Move) - Request to move a civic identity to a new address, sent from the new address (`MV_<cid>`)
+- **MA/MX** (Move Approval/Objection) - A citizen approves or objects to a move request (`MA_<txid>`, `MX_<txid>`); it applies after one sol with the endorsement threshold of approvals (MarsWallet `docs/CIVIC_MOVE_SPEC.md`)
 
 ### The v28 Address Format Bug
 Marscoin v28.1 changed the transaction output format from `addresses` (array) to `address` (string) in scriptPubKey. The scanner was checking `script.get('addresses', [])` which always returned empty on v28+, causing ALL OP_RETURN transactions to be classified as "Unknown operation" and silently dropped. Fixed by checking both fields.

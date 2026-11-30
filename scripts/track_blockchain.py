@@ -47,8 +47,11 @@ from pymysql.cursors import DictCursor
 from subprocess import Popen, PIPE
 from datetime import timezone, timedelta
 import re
+import secrets
+import string
 import vote_validation
 import record_author
+import message_signature
 
 # Load environment variables
 load_dotenv("../.env")
@@ -398,7 +401,7 @@ def update_or_insert_applicant(cur, db, addr, application_data, userid):
     addr is the account's civic address, which signed the application. An
     application never changes the address of an existing citizen record: it
     only fills it in when the record has none. Moving a civic identity is a
-    separate, email-confirmed step (CivicMoveService).
+    separate step: a citizen-approved MV_ record (see the civic moves below).
     """
     # Check if the user already exists in the citizen table
     try:
@@ -1160,6 +1163,422 @@ def process_civic_migration(cur, db, sender_addr, new_addr, userid, txid, height
         logger.error(f"Civic wallet migration FAILED for user {userid}: {e}")
 
 
+# Citizen-approved civic identity moves
+# (MarsWallet docs/CIVIC_MOVE_SPEC.md)
+##################
+#
+# MV_<cid>   a request, sent from the NEW address. The CID names a JSON record
+#            signed by both the old and the new address.
+# MA_<txid>  an approval, MX_<txid> an objection, sent from a citizen's civic
+#            address. <txid> is the MV_ transaction.
+#
+# A request applies once the challenge window has passed, enough citizens
+# approved (the endorsement threshold) and approvals outnumber objections.
+# civic_move_requests and civic_move_votes are written only here.
+
+MOVE_WINDOW_BLOCKS = 720  # W: about one sol
+MOVE_EXPIRY_BLOCKS = 30 * 720  # unapplied requests expire after 30 sols
+MOVE_NOTE_MAX = 200
+OPEN_MOVE_STATUSES = ('pending', 'contested')
+TXID_PATTERN = re.compile(r'^[0-9a-f]{64}$')
+SANCTUM_USER_TYPE = 'App\\Models\\User'
+
+
+def civic_move_message(old, new, t):
+    """The exact words both addresses sign (the app's civicMoveMessage)."""
+    return f"Martian Republic civic move: {old} -> {new} at {t}"
+
+
+def utc_naive(moment):
+    """A block time of this script (local time) as naive UTC, as the website stores times."""
+    return datetime.fromtimestamp(moment.timestamp(), tz=timezone.utc).replace(tzinfo=None)
+
+
+def parse_move_request(document):
+    """
+    (request, None) for a pinned move request of the right shape, or (None, reason).
+
+    The app pins {"data": <request>, "meta": {...}} through /api/pinjson; a
+    bare request is read the same way.
+    """
+    if not isinstance(document, dict):
+        return None, "the record on IPFS is not a JSON object"
+    data = document['data'] if isinstance(document.get('data'), dict) else document
+    if data.get('type') != 'civic-move' or type(data.get('version')) is not int or data.get('version') != 1:
+        return None, "the record is not a civic move, version 1"
+    old, new, t = data.get('old'), data.get('new'), data.get('t')
+    sig_old, sig_new = data.get('sig_old'), data.get('sig_new')
+    if not isinstance(old, str) or not isinstance(new, str) or type(t) is not int or t <= 0:
+        return None, "the record lacks its addresses or time"
+    for signature in (sig_old, sig_new):
+        if not isinstance(signature, str) or not signature or len(signature) > message_signature.MAX_SIGNATURE_LENGTH:
+            return None, "the record lacks its signatures"
+    note = data.get('note')
+    if note is not None and (not isinstance(note, str) or len(note) > MOVE_NOTE_MAX):
+        return None, f"the note is not text of at most {MOVE_NOTE_MAX} characters"
+    return {'old': old, 'new': new, 't': t, 'sig_old': sig_old, 'sig_new': sig_new, 'note': (note or '').strip()}, None
+
+
+def address_owners(cur, address):
+    """Every account the registry knows the address for."""
+    owners = set()
+    for query in (
+        "SELECT user_id AS owner FROM civic_wallet WHERE public_addr = %s",
+        "SELECT userid AS owner FROM citizen WHERE public_address = %s",
+        "SELECT user_id AS owner FROM hd_wallet WHERE public_addr = %s",
+    ):
+        cur.execute(query, (address,))
+        owners.update(row['owner'] for row in cur.fetchall() if row['owner'] is not None)
+    return owners
+
+
+def move_destination_problem(cur, new, subject):
+    """Why `new` cannot become the civic address of `subject`, or None."""
+    if not message_signature.is_marscoin_address(new):
+        return f"the new address {new} is not a valid Marscoin address"
+    if is_retired_address(cur, new):
+        return f"the new address {new} is retired"
+    # Old web wallets: their encrypted seeds were kept on the server, so their
+    # keys must be treated as exposed (as CivicMoveService does).
+    cur.execute("SELECT 1 FROM hd_wallet WHERE public_addr = %s LIMIT 1", (new,))
+    if cur.fetchone():
+        return f"the new address {new} is a web wallet address"
+    if address_owners(cur, new) - {subject}:
+        return f"the new address {new} belongs to another account"
+    return None
+
+
+def retired_for_someone_else(cur, address, subject):
+    """True when the address was retired, or moved away from, as the address of an account other than subject."""
+    for query in (
+        "SELECT user_id FROM retired_addresses WHERE address = %s",
+        "SELECT user_id FROM civic_moves WHERE old_address = %s AND status = 'confirmed'",
+        "SELECT user_id FROM civic_wallet_migrations WHERE old_address = %s AND status = 'confirmed'",
+    ):
+        cur.execute(query, (address,))
+        if any(row['user_id'] is not None and row['user_id'] != subject for row in cur.fetchall()):
+            return True
+    return False
+
+
+def unattached_migration(cur, subject, old, new):
+    """
+    The id of a confirmed civic_wallet_migrations row old -> new of the
+    subject that no transaction confirms yet: a move made in the database
+    first (the owner's move of 2026-11-30). None otherwise.
+    """
+    cur.execute(
+        "SELECT id FROM civic_wallet_migrations WHERE user_id = %s AND old_address = %s AND new_address = %s "
+        "AND status = 'confirmed' AND migration_txid IS NULL ORDER BY id LIMIT 1",
+        (subject, old, new),
+    )
+    row = cur.fetchone()
+    return row['id'] if row else None
+
+
+def move_subject(cur, old, new):
+    """
+    The account a request moves: the one whose current civic address is
+    `old`, or (the idempotent case) the one already moved from old to new in
+    the database first. None when there is no such account.
+    """
+    cur.execute("SELECT user_id FROM civic_wallet WHERE public_addr = %s LIMIT 1", (old,))
+    row = cur.fetchone()
+    if row and row['user_id'] is not None:
+        return row['user_id']
+    cur.execute("SELECT user_id FROM civic_wallet WHERE public_addr = %s LIMIT 1", (new,))
+    row = cur.fetchone()
+    if row and row['user_id'] is not None and unattached_migration(cur, row['user_id'], old, new) is not None:
+        return row['user_id']
+    return None
+
+
+def examine_move_request(cur, cid, transaction):
+    """
+    (request with its subject, None) for an MV_ record that opens a request,
+    or (None, reason) for one that is logged and ignored.
+
+    A retired old address. Retiring an address (civic:retire, after a theft)
+    leaves its account unable to act until it moves to a new wallet, so a
+    retired `old` must still be able to move. That is safe because the
+    retired key does not act here: the transaction is sent and paid for by
+    the new address, the new key signs too, and nothing happens until
+    citizens approve. Whoever else holds the old key can at most open a
+    rival request, which makes both contested. The exception is narrow:
+    `old` must still be the subject's current civic address (or the
+    idempotent case), and no retirement or earlier move may name it as
+    another account's address.
+    """
+    if not CID_PATTERN.match(cid or '') or len(cid) > 100:
+        return None, "its reference is not an IPFS CID"
+    try:
+        document = fetch_ipfs_data(cid)
+    except Exception as e:
+        return None, f"the record on IPFS could not be read ({e})"
+    request, reason = parse_move_request(document)
+    if reason:
+        return None, reason
+    old, new = request['old'], request['new']
+    if old == new:
+        return None, "the old and the new address are the same"
+    if not message_signature.is_marscoin_address(old):
+        return None, f"the old address {old} is not a valid Marscoin address"
+    if not message_signature.is_marscoin_address(new):
+        return None, f"the new address {new} is not a valid Marscoin address"
+    message = civic_move_message(old, new, request['t'])
+    if not message_signature.verify_message(old, request['sig_old'], message):
+        return None, f"the signature of the old address {old} does not verify"
+    if not message_signature.verify_message(new, request['sig_new'], message):
+        return None, f"the signature of the new address {new} does not verify"
+    sender = record_author.record_author(transaction, get_tx_details, lambda address: address == new)
+    if sender != new:
+        return None, f"it was sent from {sender}, not from the new address {new}"
+    subject = move_subject(cur, old, new)
+    if subject is None:
+        return None, f"{old} is not the current civic address of any account"
+    problem = move_destination_problem(cur, new, subject)
+    if problem:
+        return None, problem
+    if is_retired_address(cur, old):
+        owner = find_user_by_address(cur, old)
+        if (owner is not None and owner != subject) or retired_for_someone_else(cur, old, subject):
+            return None, f"the old address {old} is retired as another account's address"
+    request['subject'] = subject
+    return request, None
+
+
+def process_move_request(cur, db, cid, transaction, height, mined):
+    """Opens a move request from an MV_ record, if it satisfies every rule."""
+    txid = transaction['txid']
+    cur.execute("SELECT 1 FROM civic_move_requests WHERE txid = %s LIMIT 1", (txid,))
+    if cur.fetchone():
+        return  # recorded before (a block being processed again)
+    request, reason = examine_move_request(cur, cid, transaction)
+    if reason:
+        logger.warning(f"Move request {txid} ignored: {reason}")
+        return
+    subject, old, new = request['subject'], request['old'], request['new']
+
+    cur.execute("SELECT id, txid, new_address FROM civic_move_requests WHERE user_id = %s AND status IN ('pending', 'contested')", (subject,))
+    rivals = cur.fetchall()
+    for rival in rivals:
+        if rival['new_address'] == new:
+            # The same move published again: the open request stands.
+            logger.warning(f"Move request {txid} ignored: request {rival['txid']} for the same move of user {subject} is open")
+            return
+    status = 'contested' if rivals else 'pending'
+    try:
+        cur.execute(
+            "INSERT INTO civic_move_requests (txid, cid, user_id, old_address, new_address, note, opened_height, opened_at, status, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())",
+            (txid, cid, subject, old, new, request['note'] or None, height, utc_naive(mined), status),
+        )
+        for rival in rivals:
+            cur.execute("UPDATE civic_move_requests SET status = 'contested', updated_at = NOW() WHERE id = %s", (rival['id'],))
+        cur.execute(FEED_UPSERT, (new, subject, 'MV', f"Move requested: {old} -> {new}", f"https://ipfs.marscoin.org/ipfs/{cid}", txid, height, mined))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    if rivals:
+        logger.warning(f"Move request {txid} for user {subject} contested with {', '.join(r['txid'] for r in rivals)}")
+    logger.info(f"Move request {txid} opened for user {subject}: {old} -> {new} at block {height}")
+
+
+def move_vote_problem(cur, request, addr, height):
+    """(voter user id, None) for an approval or objection that counts, or (None, reason)."""
+    if request['status'] not in OPEN_MOVE_STATUSES:
+        return None, f"the request is {request['status']}"
+    voter = get_user_by_address(cur, addr)
+    if voter is None:
+        return None, f"{addr} is retired or belongs to no account"
+    if not is_civic_address_of(cur, voter, addr):
+        return None, f"{addr} is not the current civic address of user {voter}"
+    if voter == request['user_id'] or addr in (request['old_address'], request['new_address']):
+        return None, "a citizen cannot vote on their own move"
+    if not is_citizen_user(cur, voter, height):
+        return None, f"user {voter} is not a citizen"
+    return voter, None
+
+
+def process_move_vote(cur, db, addr, head, body, txid, height, blockdate):
+    """Records an approval (MA_) or objection (MX_) of a move request. A citizen's latest record counts."""
+    if not TXID_PATTERN.match(body or ''):
+        logger.warning(f"Move vote {txid} ignored: {body!r} is not a transaction id")
+        return
+    cur.execute("SELECT id, user_id, old_address, new_address, status FROM civic_move_requests WHERE txid = %s LIMIT 1", (body,))
+    request = cur.fetchone()
+    if request is None:
+        logger.warning(f"Move vote {txid} ignored: no move request {body}")
+        return
+    voter, reason = move_vote_problem(cur, request, addr, height)
+    if reason:
+        logger.warning(f"Move vote {txid} on {body} ignored: {reason}")
+        return
+    approve = 1 if head == 'MA' else 0
+    try:
+        cur.execute("SELECT id, txid, height FROM civic_move_votes WHERE request_id = %s AND voter_user_id = %s LIMIT 1", (request['id'], voter))
+        existing = cur.fetchone()
+        if existing is None:
+            cur.execute(
+                "INSERT INTO civic_move_votes (request_id, voter_user_id, voter_address, approve, txid, height, created_at, updated_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())",
+                (request['id'], voter, addr, approve, txid, height),
+            )
+        elif existing['txid'] != txid and height >= existing['height']:
+            cur.execute(
+                "UPDATE civic_move_votes SET voter_address = %s, approve = %s, txid = %s, height = %s, updated_at = NOW() WHERE id = %s",
+                (addr, approve, txid, height, existing['id']),
+            )
+        cur.execute(FEED_UPSERT, (addr, voter, head, body, None, txid, height, blockdate))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    logger.info(f"Move vote {txid}: user {voter} {'approves' if approve else 'objects to'} {body}")
+
+
+def counted_move_votes(cur, request):
+    """
+    (approvals, objections) that count for a request now: each citizen once,
+    from an address that still acts for them (not retired since), and never
+    the subject.
+    """
+    cur.execute("SELECT voter_user_id, voter_address, approve FROM civic_move_votes WHERE request_id = %s", (request['id'],))
+    approvals = objections = 0
+    for row in list(cur.fetchall()):
+        voter = row['voter_user_id']
+        if voter == request['user_id'] or get_user_by_address(cur, row['voter_address']) != voter:
+            continue
+        if not is_citizen_user(cur, voter):
+            continue
+        if row['approve']:
+            approvals += 1
+        else:
+            objections += 1
+    return approvals, objections
+
+
+def ready_move(requests, tallies, needed, height):
+    """
+    Of one account's open requests, the one to apply at this height, or None.
+    It needs the window behind it, `needed` approvals and more approvals than
+    objections. A contested one also needs more approvals than every open
+    rival.
+    """
+    for request in requests:
+        approvals, objections = tallies[request['id']]
+        if height < request['opened_height'] + MOVE_WINDOW_BLOCKS or approvals < needed or approvals <= objections:
+            continue
+        rivals = [tallies[other['id']][0] for other in requests if other is not request]
+        if any(approvals <= rival for rival in rivals):
+            continue
+        return request
+    return None
+
+
+def random_token(length=60):
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
+def end_account_sessions(cur, userid):
+    """Ends the account's app tokens and web sessions, including remember-me cookies (see EnforceSessionEpoch)."""
+    cur.execute("DELETE FROM personal_access_tokens WHERE tokenable_type = %s AND tokenable_id = %s", (SANCTUM_USER_TYPE, userid))
+    epoch = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    cur.execute("UPDATE users SET session_epoch = %s, remember_token = %s WHERE id = %s", (epoch, random_token(), userid))
+
+
+def reject_move(cur, request, reason):
+    cur.execute("UPDATE civic_move_requests SET status = 'rejected', updated_at = NOW() WHERE id = %s", (request['id'],))
+    logger.warning(f"Move request {request['txid']} of user {request['user_id']} rejected: {reason}")
+
+
+def apply_move_request(cur, request, rivals, height, mined):
+    """
+    Carries out an approved request. The account must still be where the
+    request found it; otherwise the request is rejected. Rival requests of
+    the same account are rejected. The caller commits.
+    """
+    subject, old, new, txid = request['user_id'], request['old_address'], request['new_address'], request['txid']
+    cur.execute("SELECT public_addr FROM civic_wallet WHERE user_id = %s LIMIT 1", (subject,))
+    row = cur.fetchone()
+    civic = row['public_addr'] if row else None
+    migration = None
+    if civic == new:
+        migration = unattached_migration(cur, subject, old, new)
+        if migration is None:
+            reject_move(cur, request, f"the account already uses {new}, with no move from {old} to confirm")
+            return False
+    elif civic != old:
+        reject_move(cur, request, f"{old} is no longer the account's civic address")
+        return False
+    problem = move_destination_problem(cur, new, subject)
+    if problem is None and migration is None and retired_for_someone_else(cur, old, subject):
+        problem = f"the old address {old} is retired as another account's address"
+    if problem:
+        reject_move(cur, request, problem)
+        return False
+
+    applied_at = utc_naive(mined)
+    if migration is not None:
+        # Moved in the database first: the chain record now confirms it.
+        cur.execute("UPDATE civic_wallet_migrations SET migration_txid = %s, updated_at = NOW() WHERE id = %s AND migration_txid IS NULL", (txid, migration))
+    else:
+        cur.execute("UPDATE civic_wallet SET public_addr = %s, encrypted_seed = 'UNSET', updated_at = NOW() WHERE user_id = %s AND public_addr = %s", (new, subject, old))
+        cur.execute("UPDATE citizen SET public_address = %s, updated_at = NOW() WHERE userid = %s", (new, subject))
+        cur.execute(
+            "INSERT IGNORE INTO retired_addresses (address, user_id, reason, retired_at, created_at, updated_at) VALUES (%s, %s, 'moved', %s, NOW(), NOW())",
+            (old, subject, applied_at),
+        )
+        cur.execute(
+            "INSERT INTO civic_wallet_migrations (user_id, old_address, new_address, migration_txid, status, confirmed_at, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, 'confirmed', %s, NOW(), NOW())",
+            (subject, old, new, txid, applied_at),
+        )
+        cur.execute("UPDATE profile SET wallet_open = 0, civic_wallet_open = 0 WHERE userid = %s", (subject,))
+        end_account_sessions(cur, subject)
+    cur.execute(FEED_UPSERT, (old, subject, 'MV', f"Move applied: {old} -> {new}", f"https://ipfs.marscoin.org/ipfs/{request['cid']}", txid, height, mined))
+    cur.execute(
+        "UPDATE civic_move_requests SET status = 'applied', applied_height = %s, applied_at = %s, updated_at = NOW() WHERE id = %s",
+        (height, applied_at, request['id']),
+    )
+    for rival in rivals:
+        reject_move(cur, rival, f"request {txid} of the same account was applied")
+    logger.info(f"Move request {txid} applied at block {height}: user {subject} {old} -> {new}")
+    return True
+
+
+def settle_move_requests(cur, db, height, mined):
+    """At the end of each block: expire old requests and apply approved ones."""
+    cur.execute("SELECT * FROM civic_move_requests WHERE status IN ('pending', 'contested') ORDER BY opened_height, id")
+    open_requests = cur.fetchall()
+    if not open_requests:
+        return
+    needed = endorsements_required(cur)
+    by_account = {}
+    for request in open_requests:
+        by_account.setdefault(request['user_id'], []).append(request)
+    try:
+        for subject, requests in by_account.items():
+            live = []
+            for request in requests:
+                if height >= request['opened_height'] + MOVE_EXPIRY_BLOCKS:
+                    cur.execute("UPDATE civic_move_requests SET status = 'expired', updated_at = NOW() WHERE id = %s", (request['id'],))
+                    logger.info(f"Move request {request['txid']} of user {subject} expired at block {height}")
+                else:
+                    live.append(request)
+            tallies = {request['id']: counted_move_votes(cur, request) for request in live}
+            winner = ready_move(live, tallies, needed, height)
+            if winner is not None:
+                apply_move_request(cur, winner, [request for request in live if request is not winner], height, mined)
+            db.commit()
+    except Exception:
+        # Never leave half a move behind for a later commit to write.
+        db.rollback()
+        raise
+
+
 def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_hash):
     if is_retired_address(cur, addr):
         logger.warning(f"Record {str(data)[:3]} in {txid} dropped: signed by retired address {addr}")
@@ -1188,6 +1607,8 @@ def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_ha
         "PR": "Voting Proposal launched",
         "SP": "Signed Post",
         "MG": "Civic Wallet Migration",
+        "MA": "Civic Move Approval",
+        "MX": "Civic Move Objection",
     }
 
     logger.info(head_messages.get(head, "Unknown operation"))
@@ -1203,6 +1624,8 @@ def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_ha
         cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockdate)
     elif head == "PR":
         cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, blockdate)
+    elif head in ("MA", "MX"):
+        process_move_vote(cur, db, addr, head, body, txid, height, blockdate)
 
 
 def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdate, block_hash):
@@ -1248,6 +1671,12 @@ def process_block_transactions(db, cur, block_hash, height, mined):
         except Exception as e:
             # One unreadable transaction must not hold up every later block.
             logger.error(f"Skipping transaction {tx} in block {height}: {e}")
+    try:
+        settle_move_requests(cur, db, height, mined)
+    except MySQLdb.Error:
+        raise  # the main loop reconnects and processes this block again
+    except Exception as e:
+        logger.error(f"Settling civic move requests at block {height} failed: {e}")
 
 
 def process_transaction(cur, db, transaction, height, mined, block_hash):
@@ -1291,6 +1720,10 @@ def process_transaction(cur, db, transaction, height, mined, block_hash):
                 single_addr = script.get('address', None)
                 owner_address = addresses[0] if addresses else single_addr
     
+    if plain and plain.startswith("MV_"):
+        # A move request is sent from the NEW address, which acts for no
+        # account yet; process_move_request checks its sender itself.
+        return process_move_request(cur, db, plain[3:], transaction, height, mined)
     if plain and owner_address:
         # A record belongs to the address that signed the transaction, not to
         # an address that merely receives coins from it.

@@ -46,15 +46,24 @@ CREATE TABLE feed (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT, userid IN
     embedded_link TEXT, txid TEXT, blockid INTEGER, mined TEXT, updated_at TEXT, created_at TEXT,
     UNIQUE (address, tag, txid));
 CREATE TABLE profile (id INTEGER PRIMARY KEY AUTOINCREMENT, userid INTEGER UNIQUE, general_public INTEGER, citizen INTEGER,
-    has_application INTEGER DEFAULT 0, endorse_cnt INTEGER);
+    has_application INTEGER DEFAULT 0, endorse_cnt INTEGER, wallet_open INTEGER DEFAULT 0, civic_wallet_open INTEGER DEFAULT 0);
 CREATE TABLE citizen (id INTEGER PRIMARY KEY AUTOINCREMENT, userid INTEGER, firstname TEXT, lastname TEXT, displayname TEXT,
     shortbio TEXT, avatar_link TEXT, liveness_link TEXT, public_address TEXT, created_at TEXT, updated_at TEXT);
-CREATE TABLE civic_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT UNIQUE);
+CREATE TABLE civic_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER UNIQUE, public_addr TEXT UNIQUE,
+    encrypted_seed TEXT, updated_at TEXT);
 CREATE TABLE hd_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT UNIQUE);
 CREATE TABLE retired_addresses (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE, user_id INTEGER, reason TEXT,
     retired_at TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE civic_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, old_address TEXT, new_address TEXT, status TEXT);
-CREATE TABLE civic_wallet_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, old_address TEXT, new_address TEXT, status TEXT);
+CREATE TABLE civic_wallet_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, old_address TEXT, new_address TEXT, status TEXT,
+    migration_txid TEXT, confirmed_at TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, session_epoch TEXT, remember_token TEXT, updated_at TEXT);
+CREATE TABLE personal_access_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, tokenable_type TEXT, tokenable_id INTEGER, token TEXT);
+CREATE TABLE civic_move_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, txid TEXT UNIQUE, cid TEXT, user_id INTEGER, old_address TEXT,
+    new_address TEXT, note TEXT, opened_height INTEGER, opened_at TEXT, status TEXT DEFAULT 'pending', applied_height INTEGER,
+    applied_at TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE civic_move_votes (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER, voter_user_id INTEGER, voter_address TEXT,
+    approve INTEGER, txid TEXT UNIQUE, height INTEGER, created_at TEXT, updated_at TEXT, UNIQUE (request_id, voter_user_id));
 CREATE TABLE population (block INTEGER, general_public_count INTEGER DEFAULT 0, citizen_count INTEGER DEFAULT 0);
 CREATE TABLE proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT, category TEXT,
     participation INTEGER, duration INTEGER, threshold INTEGER, expiration INTEGER, txid TEXT, public_address TEXT, ipfs_hash TEXT,
