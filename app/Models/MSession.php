@@ -94,11 +94,17 @@ class MSession extends Model
             && $this->signed_at->gt(now()->subSeconds(self::USE_WITHIN_SECONDS));
     }
 
-    /** Delete expired codes, a batch at a time. */
+    /**
+     * Delete expired codes, a batch at a time. Codes signed before codes
+     * expired (no created_at, s set) are kept: they cannot be used (they
+     * belong to no browser session and have no signed_at), and they are the
+     * only record of those QR sign-ins (`php artisan civic:unproven-wallets`).
+     */
     public static function prune(): void
     {
         self::query()
-            ->where(fn ($q) => $q->whereNull('created_at')->orWhere('created_at', '<', now()->subHour()))
+            ->where(fn ($q) => $q->where('created_at', '<', now()->subHour())
+                ->orWhere(fn ($legacy) => $legacy->whereNull('created_at')->whereNull('s')))
             ->limit(1000)
             ->delete();
     }

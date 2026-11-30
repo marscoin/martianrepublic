@@ -898,8 +898,9 @@
                     <button type="button" class="close" data-dismiss="modal" aria-hidden="true">&times;</button>
                     <h3 class="modal-title">Open MARS Wallet</h3>
                 </div>
-                <form class="form account-form" method="POST" action="/wallet/createwallet">
+                <form class="form account-form" id="create-wallet-form" method="POST" action="/wallet/createwallet">
                     @csrf
+                    <input type="hidden" name="key_signature" id="create-wallet-signature" value="" />
                     <div class="modal-body">
                         <div class="col-md-3 col-sm-5">
                             <ul id="myTab" class="nav nav-pills nav-stacked">
@@ -1274,6 +1275,7 @@
 
     <script src="/assets/wallet/js/dist/bundle.js"></script>
     <script src="/assets/wallet/js/dist/my_bundle.js"></script>
+    <script src="/assets/wallet/js/key-proof.js"></script>
     <script src="/assets/wallet/js/libs/jquery-1.10.2.min.js"></script>
     <script src="/assets/wallet/js/libs/bootstrap.min.js"></script>
     <script src="/assets/wallet/js/jquery.slimscroll.min.js"></script>
@@ -1738,6 +1740,8 @@
 
 
                     mnemonic = my_bundle.bip39.entropyToMnemonic(final_entropy)
+                    // For the create-wallet form, which signs with it on submit.
+                    window._createWalletMnemonic = mnemonic
 
                     // use genSeed function to make seed
                     const wallet = genSeed(mnemonic)
@@ -1876,21 +1880,7 @@
                     }
                     else if (response.address != "") {
                         // New/imported wallet - create via API, then redirect
-                        var postData = {
-                            password: '',
-                            public_addr: response.address,
-                            wallet_name: 'Imported'
-                        };
-
-                        $.post('/wallet/createwallet', postData)
-                        .done(function(data) {
-                            WalletKey.set(response.mnemonic);
-                            location.href = "/wallet/dashboard/hd-open";
-                        })
-                        .fail(function(error) {
-                            console.error("Error occurred: ", error);
-                            alert("Failed to connect wallet. The server returned an error. Please try again.");
-                        });
+                        importWallet(response);
                         return false;
                     }
                     else {
@@ -1950,26 +1940,53 @@
                 reader.readAsText(file);
             });
 
+            // Record an imported wallet: the server needs a signature by its
+            // key over a one-time challenge (MarsKeyProof).
+            function importWallet(response) {
+                MarsKeyProof.prove(response.mnemonic, response.address).then(function(signature) {
+                    return $.post('/wallet/createwallet', {
+                        password: '',
+                        public_addr: response.address,
+                        wallet_name: 'Imported',
+                        key_signature: signature
+                    });
+                }).then(function() {
+                    WalletKey.set(response.mnemonic);
+                    location.href = "/wallet/dashboard/hd-open";
+                }, function(error) {
+                    console.error("Error occurred: ", error);
+                    const reason = (error && error.responseJSON && error.responseJSON.error) || (error && error.message) || '';
+                    alert("Failed to connect wallet. " + (reason || "The server returned an error. Please try again."));
+                });
+            }
+
+            // The create-wallet modal: sign the challenge with the new key
+            // before the form is sent.
+            $('#create-wallet-form').on('submit', function(e) {
+                const form = this;
+                if ($('#create-wallet-signature').val()) {
+                    return true;
+                }
+                e.preventDefault();
+                const mnemonic = (window._createWalletMnemonic || '').trim();
+                const address = $('#public_addr').val();
+                $('#make-wallet').prop('disabled', true);
+                MarsKeyProof.prove(mnemonic, address).then(function(signature) {
+                    $('#create-wallet-signature').val(signature);
+                    WalletKey.set(mnemonic);
+                    form.submit();
+                }).catch(function(err) {
+                    $('#make-wallet').prop('disabled', false);
+                    alert('Could not confirm the new wallet with the server: ' + err.message);
+                });
+            });
+
             function processMnemonic(mnemonic) {
                 mnemonic = mnemonic.trim();
                 const response = genSeed(mnemonic);
 
                 if (response && response.address) {
-                    var postData = {
-                        password: '',
-                        public_addr: response.address,
-                        wallet_name: 'Imported'
-                    };
-
-                    $.post('/wallet/createwallet', postData)
-                    .done(function(data) {
-                        WalletKey.set(response.mnemonic);
-                        location.href = "/wallet/dashboard/hd-open";
-                    })
-                    .fail(function(error) {
-                        console.error("Error occurred: ", error);
-                        alert("Failed to connect wallet. The server returned an error. Please try again.");
-                    });
+                    importWallet(response);
                 } else {
                     alert("Invalid seed phrase. Could not derive a valid wallet address. Please check your words and try again.");
                 }
@@ -2215,11 +2232,14 @@
                         try {
                             const newHashed = hashPassword(wallet_password);
                             const reEncrypted = my_bundle.encrypt(decrypted, newHashed, iv);
-                            $.post('/wallet/createwallet', {
-                                password: reEncrypted,
-                                public_addr: user_wallet.public_addr,
-                                wallet_name: user_wallet.wallet_type || 'Upgraded'
-                            });
+                            MarsKeyProof.prove(decrypted, user_wallet.public_addr).then(function(signature) {
+                                return $.post('/wallet/createwallet', {
+                                    password: reEncrypted,
+                                    public_addr: user_wallet.public_addr,
+                                    wallet_name: user_wallet.wallet_type || 'Upgraded',
+                                    key_signature: signature
+                                });
+                            }).catch(function(err) { console.warn('Encryption upgrade not saved:', err); });
                             console.log("Wallet re-encrypted with 100k PBKDF2 rounds");
                             setTimeout(() => {
                                 if (typeof toastr !== 'undefined') {

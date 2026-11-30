@@ -91,7 +91,8 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::any('/wallet/getwallet', [DashboardController::class, 'getWallet']);
     Route::any('/wallet/failwallet', [DashboardController::class, 'failWallet']);
 
-    Route::post('/wallet/createwallet', [DashboardController::class, 'postCreateWallet']);
+    Route::post('/wallet/key-challenge', [DashboardController::class, 'walletKeyChallenge'])->middleware('throttle:20,1');
+    Route::post('/wallet/createwallet', [DashboardController::class, 'postCreateWallet'])->middleware('throttle:20,1');
     Route::post('/wallet/dashboard/buy', [DashboardController::class, 'postBuy']);
 });
 

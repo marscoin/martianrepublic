@@ -1297,6 +1297,7 @@
         @include('footer')
     </footer>
     <script src="/assets/wallet/js/dist/my_bundle.js"></script>
+    <script src="/assets/wallet/js/key-proof.js"></script>
     <script src="/assets/wallet/js/libs/jquery-1.10.2.min.js"></script>
     <script src="/assets/wallet/js/libs/bootstrap.min.js"></script>
     <script src="/assets/wallet/js/plugins/dataTables/jquery.dataTables.js"></script>
@@ -2890,17 +2891,20 @@
             var hashed = my_bundle.pbkdf2.pbkdf2Sync(newPassword.trim(), "{{ $SALT }}", 100000, 16, 'sha512').toString('hex');
             var encrypted = my_bundle.encrypt(mnemonic.trim(), hashed, iv);
 
-            $.post('/wallet/createwallet', {
-                password: encrypted,
-                public_addr: '{{ $public_addr }}',
-                wallet_name: 'Re-encrypted'
-            }).done(function() {
+            MarsKeyProof.prove(mnemonic, '{{ $public_addr }}').then(function(signature) {
+                return $.post('/wallet/createwallet', {
+                    password: encrypted,
+                    public_addr: '{{ $public_addr }}',
+                    wallet_name: 'Re-encrypted',
+                    key_signature: signature
+                });
+            }).then(function() {
                 if (typeof toastr !== 'undefined') {
                     toastr.success('Wallet backup re-encrypted with your new password.', 'Backup Updated');
                 } else {
                     alert('Wallet backup has been re-encrypted with your new password.');
                 }
-            }).fail(function() {
+            }, function() {
                 alert('Failed to update backup. Please try again.');
             });
         } catch (err) {

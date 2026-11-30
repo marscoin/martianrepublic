@@ -10,8 +10,10 @@ use App\Models\CivicWallet;
 use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\Proposal;
+use App\Models\RetiredAddress;
 use App\Models\User;
 use App\Services\TwoFactorSession;
+use App\Services\WalletKeyProof;
 use BaconQrCode\Renderer\Image\ImagickImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
 use BaconQrCode\Renderer\RendererStyle\RendererStyle;
@@ -609,106 +611,149 @@ class DashboardController extends Controller
         return response()->json(['error' => 'Unauthorized'], 403);
     }
 
+    /**
+     * A one-time challenge for the browser to sign with the key of the
+     * address it is about to register (WalletKeyProof).
+     */
+    public function walletKeyChallenge(Request $request)
+    {
+        $address = AppHelper::sanitizeMarsAddress($request->input('address'));
+        if ($address === null) {
+            return response()->json(['error' => 'Invalid wallet address.'], 422);
+        }
+
+        return response()->json(app(WalletKeyProof::class)->issue(Auth::user(), $address));
+    }
+
+    /**
+     * Record a wallet the browser holds the key of: the first one becomes
+     * the civic wallet, later ones (and imported ones) web wallets. Posting
+     * an address the user already has stores a new encrypted backup of it
+     * (re-encryption, upgrade) and opens it.
+     *
+     * The browser must sign a one-time challenge with the address's key
+     * (WalletKeyProof). An address registered to another account is refused.
+     */
     public function postCreateWallet(Request $request)
     {
-        if (Auth::check()) {
-            $uid = Auth::user()->id;
-            $profile = Profile::where('userid', '=', $uid)->first();
-            $hd_wallet = HDWallet::where('user_id', '=', $uid)->get();
-            $civic = CivicWallet::where('user_id', '=', $uid)->first();
-
-            Log::info('See if user has civic wallet');
-            // Check if the user has a Civic wallet already, even if it's not opened
-            $civicExists = CivicWallet::where('user_id', '=', $uid)->exists();
-
-            // user must insert password.. no null accepted...
-
-            // 3 States of Wallets:
-            // 1) NO civic + No wallets
-            // 2) Civic + No wallets
-            // 3) Civic + wallets
-            if ($request->input('wallet_name') == 'Imported') {
-                Log::debug('imported wallets are not being stored ... yet');
-                $new_wallet = new HDWallet;
-                $new_wallet->encrypted_seed = 'ADHOC';
-                $new_wallet->public_addr = $request->input('public_addr');
-                $new_wallet->backup = 1;
-                $new_wallet->user_id = $uid;
-                $new_wallet->wallet_type = $request->input('wallet_name');
-                $new_wallet->save();
-                $profile->wallet_open = $new_wallet->id;
-                $profile->civic_wallet_open = 0;
-                $profile->save();
-
-                return redirect('/wallet/dashboard/hd-open')->with('message', 'Wallet Successfully Opened!');
-            } elseif (! $civicExists && $profile->civic_wallet_open == 0 && $profile->wallet_open == 0) {
-                // A civic identity that existed before is never re-created at
-                // another address here; that is a move, done in the app.
-                if (CivicMove::accountHasCivicHistory($uid)) {
-                    Log::warning("Refused re-creating a civic wallet on the website: user {$uid}");
-                    $notice = 'This account already had a civic identity. To move it to a new wallet, use "Move to a new wallet" in the Martian Republic app.';
-
-                    return $request->expectsJson()
-                        ? response()->json(['error' => $notice], 403)
-                        : redirect('/wallet/migrate')->with('civic_notice', $notice);
-                }
-                Log::debug('first wallet created has to be civic wallet');
-                $new_civic_wallet = new CivicWallet;
-                if (empty($request->input('password'))) {
-                    $new_civic_wallet->encrypted_seed = 'UNSET';
-                } else {
-                    $new_civic_wallet->encrypted_seed = $request->input('password');
-                }
-                $new_civic_wallet->public_addr = $request->input('public_addr');
-
-                $new_civic_wallet->backup = 1;
-
-                $new_civic_wallet->user_id = $uid;
-                $new_civic_wallet->wallet_type = $request->input('wallet_name');
-                $new_civic_wallet->save();
-
-                $profile->civic_wallet_open = $new_civic_wallet->id;
-                $profile->wallet_open = 0;
-                $profile->save();
-
-                return redirect('/wallet/dashboard/hd-open')->with('message', 'Wallet Successfully Opened!');
-            } elseif ($civicExists || $profile->civic_wallet_open == 1) {
-                Log::debug('non-civic wallet being created');
-                $new_wallet = new HDWallet;
-
-                $encseed = $request->input('password');
-                if (empty($encseed)) {
-                    $new_wallet->encrypted_seed = 'ADHOC';
-                } else {
-                    $new_wallet->encrypted_seed = $request->input('password');
-                }
-
-                $new_wallet->public_addr = $request->input('public_addr');
-
-                $new_wallet->backup = 1;
-
-                $new_wallet->user_id = $uid;
-                $new_wallet->wallet_type = $request->input('wallet_name');
-
-                $new_wallet->save();
-
-                $profile->wallet_open = $new_wallet->id;
-                $profile->civic_wallet_open = 0;
-                $profile->save();
-
-                return redirect('/wallet/dashboard/hd-open')->with('message', 'Wallet Successfully Opened!');
-            } else {
-                Log::debug('no wallet entry created in local db cache');
-
-                return redirect('/wallet/dashboard/hd');
-            }
-
-            return redirect('/wallet/dashboard/hd');
-
-        } else {
-
+        if (! Auth::check()) {
             return redirect('/login');
         }
+        $user = Auth::user();
+        $uid = $user->id;
+        $wantsJson = $request->expectsJson() || $request->ajax();
+        $refuse = fn (string $message, int $status) => $wantsJson
+            ? response()->json(['error' => $message], $status)
+            : redirect('/wallet/dashboard/hd')->with('error', $message);
+
+        $address = AppHelper::sanitizeMarsAddress($request->input('public_addr'));
+        if ($address === null) {
+            return $refuse('Invalid wallet address.', 422);
+        }
+        if (! app(WalletKeyProof::class)->verify($user, $address, $request->input('key_signature'))) {
+            return $refuse('Could not confirm that this wallet is yours. Please try again.', 403);
+        }
+
+        // Never an address another account has.
+        $takenByOther = CivicWallet::where('public_addr', $address)->where('user_id', '!=', $uid)->exists()
+            || HDWallet::where('public_addr', $address)->where('user_id', '!=', $uid)->exists();
+        if ($takenByOther) {
+            Log::warning("Refused a wallet registered to another account: user {$uid}");
+
+            return $refuse('This address belongs to another account.', 409);
+        }
+
+        $profile = Profile::where('userid', '=', $uid)->first()
+            ?? Profile::create(['userid' => $uid, 'wallet_open' => 0, 'civic_wallet_open' => 0, 'has_application' => 0]);
+        $walletName = is_string($request->input('wallet_name')) ? mb_substr($request->input('wallet_name'), 0, 50) : 'MARS';
+        $encryptedSeed = is_string($request->input('password')) && $request->input('password') !== '' ? $request->input('password') : null;
+        $opened = fn () => $wantsJson
+            ? response()->json(['success' => true])
+            : redirect('/wallet/dashboard/hd-open')->with('message', 'Wallet Successfully Opened!');
+
+        // One of the user's own wallets: a new encrypted backup of the same key.
+        $own = CivicWallet::where('user_id', $uid)->where('public_addr', $address)->first()
+            ?? HDWallet::where('user_id', $uid)->where('public_addr', $address)->first();
+        if ($own) {
+            if ($encryptedSeed !== null) {
+                $own->encrypted_seed = $encryptedSeed;
+                $own->save();
+            }
+            $isCivic = $own instanceof CivicWallet;
+            $profile->civic_wallet_open = $isCivic ? $own->id : 0;
+            $profile->wallet_open = $isCivic ? 0 : $own->id;
+            $profile->save();
+
+            return $opened();
+        }
+
+        // Check if the user has a Civic wallet already, even if it's not opened
+        $civicExists = CivicWallet::where('user_id', '=', $uid)->exists();
+
+        // 3 States of Wallets:
+        // 1) NO civic + No wallets
+        // 2) Civic + No wallets
+        // 3) Civic + wallets
+        if ($walletName == 'Imported') {
+            $new_wallet = new HDWallet;
+            $new_wallet->encrypted_seed = 'ADHOC';
+            $new_wallet->public_addr = $address;
+            $new_wallet->backup = 1;
+            $new_wallet->user_id = $uid;
+            $new_wallet->wallet_type = $walletName;
+            $new_wallet->save();
+            $profile->wallet_open = $new_wallet->id;
+            $profile->civic_wallet_open = 0;
+            $profile->save();
+
+            return $opened();
+        } elseif (! $civicExists && $profile->civic_wallet_open == 0 && $profile->wallet_open == 0) {
+            // A civic identity that existed before is never re-created at
+            // another address here; that is a move, done in the app.
+            if (CivicMove::accountHasCivicHistory($uid)) {
+                Log::warning("Refused re-creating a civic wallet on the website: user {$uid}");
+                $notice = 'This account already had a civic identity. To move it to a new wallet, use "Move to a new wallet" in the Martian Republic app.';
+
+                return $wantsJson
+                    ? response()->json(['error' => $notice], 403)
+                    : redirect('/wallet/migrate')->with('civic_notice', $notice);
+            }
+            // Nor at an address that was moved away from or retired.
+            if (CivicMove::addressMovedAway($address) || RetiredAddress::where('address', $address)->exists()) {
+                return $refuse('This address can no longer be used as a civic wallet.', 409);
+            }
+            $new_civic_wallet = new CivicWallet;
+            $new_civic_wallet->encrypted_seed = $encryptedSeed ?? 'UNSET';
+            $new_civic_wallet->public_addr = $address;
+            $new_civic_wallet->backup = 1;
+            $new_civic_wallet->user_id = $uid;
+            $new_civic_wallet->wallet_type = $walletName;
+            $new_civic_wallet->save();
+
+            $profile->civic_wallet_open = $new_civic_wallet->id;
+            $profile->wallet_open = 0;
+            $profile->save();
+
+            return $opened();
+        } elseif ($civicExists || $profile->civic_wallet_open == 1) {
+            $new_wallet = new HDWallet;
+            $new_wallet->encrypted_seed = $encryptedSeed ?? 'ADHOC';
+            $new_wallet->public_addr = $address;
+            $new_wallet->backup = 1;
+            $new_wallet->user_id = $uid;
+            $new_wallet->wallet_type = $walletName;
+            $new_wallet->save();
+
+            $profile->wallet_open = $new_wallet->id;
+            $profile->civic_wallet_open = 0;
+            $profile->save();
+
+            return $opened();
+        }
+
+        Log::debug('no wallet entry created in local db cache');
+
+        return redirect('/wallet/dashboard/hd');
     }
 
     // GET

@@ -397,6 +397,7 @@
                         <input type="hidden" name="password" id="forge-form-password">
                         <input type="hidden" name="re-password" id="forge-form-repassword">
                         <input type="hidden" name="wallet_name" id="forge-form-name">
+                        <input type="hidden" name="key_signature" id="forge-form-signature">
                         <button type="submit" class="forge-btn primary" id="forge-submit">
                             <i class="fa fa-rocket"></i> Open Wallet
                         </button>
@@ -411,6 +412,7 @@
 
     <script src="/assets/wallet/js/dist/bundle.js"></script>
     <script src="/assets/wallet/js/dist/my_bundle.js"></script>
+    <script src="/assets/wallet/js/key-proof.js"></script>
     <script src="/assets/wallet/js/libs/jquery-1.10.2.min.js"></script>
     @include('partials.wallet-key')
     <script>
@@ -618,9 +620,22 @@
         }
 
         // ===== STEP 5: SUBMIT =====
-        document.getElementById('forge-form').addEventListener('submit', function() {
+        // The server records the address only with a signature by its key
+        // over a one-time challenge (MarsKeyProof).
+        document.getElementById('forge-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const form = this;
+            const button = document.getElementById('forge-submit');
             document.getElementById('forge-form-name').value = document.getElementById('forge-wallet-name').value || 'MARS';
-            WalletKey.set(mnemonic);
+            button.disabled = true;
+            MarsKeyProof.prove(mnemonic, walletAddress).then(function(signature) {
+                document.getElementById('forge-form-signature').value = signature;
+                WalletKey.set(mnemonic);
+                form.submit();
+            }).catch(function(err) {
+                button.disabled = false;
+                alert('Could not confirm the new wallet with the server: ' + err.message);
+            });
         });
 
     })();

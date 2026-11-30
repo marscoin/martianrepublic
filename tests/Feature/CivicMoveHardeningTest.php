@@ -160,15 +160,25 @@ test('an account without civic history can still reset its civic wallet', functi
     expect(CivicWallet::where('user_id', $who['user']->id)->exists())->toBeFalse();
 });
 
+/** The form fields for registering the key's address, signed over a fresh challenge. */
+function signedWalletForm(User $user, MarscoinECDSA $key): array
+{
+    $challenge = app(\App\Services\WalletKeyProof::class)->issue($user, $key->getAddress());
+
+    return ['public_addr' => $key->getAddress(), 'password' => 'enc', 'wallet_name' => 'MARS', 'key_signature' => $key->signMessage($challenge['message'], true)];
+}
+
 test('a civic wallet is not re-created for an account that had one', function () {
     $who = hardenedCitizen(withCivic: false);
     $uid = $who['user']->id;
     DB::table('civic_wallet_migrations')->insert(['user_id' => $uid, 'old_address' => 'Mold', 'new_address' => 'Mnew', 'status' => 'confirmed']);
-    $form = ['public_addr' => 'MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u', 'password' => 'enc', 'wallet_name' => 'MARS'];
+    $key = new MarscoinECDSA;
+    $key->generateRandomPrivateKey();
 
-    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', $form)
+    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', signedWalletForm($who['user'], $key))
         ->assertRedirect('/wallet/migrate')->assertSessionHas('civic_notice');
-    $this->actingAsVerified($who['user'])->postJson('/wallet/createwallet', $form)->assertStatus(403);
+    $this->actingAsVerified($who['user'])->postJson('/wallet/createwallet', signedWalletForm($who['user'], $key))->assertStatus(403)
+        ->assertJsonPath('error', fn ($error) => str_contains($error, 'Move to a new wallet'));
 
     expect(CivicWallet::where('user_id', $uid)->exists())->toBeFalse();
     expect(HDWallet::where('user_id', $uid)->exists())->toBeFalse();
@@ -177,10 +187,12 @@ test('a civic wallet is not re-created for an account that had one', function ()
 test('an account with a civic wallet gets an ordinary wallet, never a second civic one', function () {
     $who = hardenedCitizen();
 
-    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', ['public_addr' => 'MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u', 'password' => 'enc', 'wallet_name' => 'MARS']);
+    $key = new MarscoinECDSA;
+    $key->generateRandomPrivateKey();
+    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', signedWalletForm($who['user'], $key));
 
     expect(CivicWallet::where('user_id', $who['user']->id)->value('public_addr'))->toBe($who['address']);
-    expect(HDWallet::where('user_id', $who['user']->id)->value('public_addr'))->toBe('MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u');
+    expect(HDWallet::where('user_id', $who['user']->id)->value('public_addr'))->toBe($key->getAddress());
 });
 
 // ---------------------------------------------------------------------------

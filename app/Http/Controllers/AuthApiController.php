@@ -12,6 +12,7 @@ use App\Models\Profile;
 use App\Models\RetiredAddress;
 use App\Models\User;
 use App\Services\TwoFactorSession;
+use App\Services\WalletKeyProof;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -171,6 +172,7 @@ class AuthApiController extends Controller
             Profile::create(['userid' => $user->id, 'wallet_open' => 0, 'civic_wallet_open' => 0, 'has_application' => 0]);
         }
 
+        WalletKeyProof::record($address, (int) $user->id, WalletKeyProof::BY_QR_SIGN_IN);
         Auth::login($user);
         // Signed by the civic key in the app: no authenticator code on top.
         TwoFactorSession::markPassed(TwoFactorSession::BY_APP_SIGNATURE);
@@ -244,6 +246,7 @@ class AuthApiController extends Controller
             if ($user->status == 'inactive') {
                 return response()->json(['token' => 'inactive']);
             }
+            WalletKeyProof::record($publicAddress, (int) $user->id, WalletKeyProof::BY_APP_SIGN_IN);
 
             $token = $user->createToken('authToken')->plainTextToken;
 

@@ -34,6 +34,8 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
     $this->createInventoryTable();
     (require database_path('migrations/2026_03_31_000001_create_civic_wallet_migrations_table.php'))->up();
     (require database_path('migrations/2026_11_30_000001_create_civic_moves_table.php'))->up();
+    (require database_path('migrations/2026_11_30_000003_create_retired_addresses_table.php'))->up();
+    (require database_path('migrations/2026_11_30_000006_create_wallet_key_proofs_table.php'))->up();
 });
 
 // Helper to create a fully set-up user with wallet
@@ -347,18 +349,22 @@ test('createwallet creates civic wallet for user without one', function () {
     ]);
 
     $this->actingAs($user);
+    $key = new \App\Includes\MarscoinECDSA;
+    $key->generateRandomPrivateKey();
+    $challenge = app(\App\Services\WalletKeyProof::class)->issue($user, $key->getAddress());
     $controller = app()->make(DashboardController::class);
     $request = new Request([
         'password' => '',
-        'public_addr' => 'MNewWalletTestAddr'.str_repeat('Z', 16),
+        'public_addr' => $key->getAddress(),
         'wallet_name' => 'Test Wallet',
+        'key_signature' => $key->signMessage($challenge['message'], true),
     ]);
     $controller->postCreateWallet($request);
 
     // Civic wallet should exist
     $wallet = CivicWallet::where('user_id', $user->id)->first();
     expect($wallet)->not->toBeNull();
-    expect($wallet->public_addr)->toBe('MNewWalletTestAddr'.str_repeat('Z', 16));
+    expect($wallet->public_addr)->toBe($key->getAddress());
 });
 
 // ============================================================
