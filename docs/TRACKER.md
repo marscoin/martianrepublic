@@ -93,7 +93,7 @@ To recover (F and H are the heights from the log line):
 
 ## Applications (GP) and the address binding planned for round 2
 
-**Now.** An application record (`GP_<cid>`) counts only when sent from the account's current civic address, and its document must be an application: names are text (stored without HTML, cut to the citizen table's lengths), and the photo and video are links to `https://ipfs.marscoin.org/ipfs/<CID>` (a bare CID is read as one). Anything else is dropped. The document is not signed yet, so the tracker ties it to its sender as far as it can: it is not credited when it names an address (`data.civic` from the app, `address` from the website) other than the sender's, or when the same record (the same CID) was used on the chain by another address first.
+**Now.** An application record (`GP_<cid>`) counts only when sent from the account's current civic address, and its document must be an application: names are text (stored without HTML, cut to the citizen table's lengths), and a photo and a video are required, as links to `https://ipfs.marscoin.org/ipfs/<CID>` (a bare CID is read as one). Anything else is dropped. The document is not signed yet, so the tracker ties it to its sender as far as it can: it is not credited when it names an address (`data.civic` from the app, `address` from the website) other than the sender's, or when the same record (the same document, whichever way its CID is written) was used on the chain by another address first.
 
 Accounts that share a photo or video can be listed with:
 

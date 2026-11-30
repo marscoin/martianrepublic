@@ -460,7 +460,8 @@ class Endorsements(TrackerTestCase):
 
         # The application arrives: the endorsements made before it count now.
         self.ipfs['QmNewcomerApp'] = {'data': {'firstName': 'New', 'lastName': 'Comer',
-                                               'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}
+                                               'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                                               'video': 'https://ipfs.marscoin.org/ipfs/QmVideoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}
         self.record('GP_QmNewcomerApp', A('newcomer'))
         self.assertEqual(self.profile(newcomer)['citizen'], 1)
         self.assertEqual(len(self.feed('CT', userid=newcomer)), 1)
@@ -633,6 +634,45 @@ class Applications(TrackerTestCase):
             self.assertIn('is not a link to https://ipfs.marscoin.org/ipfs/<CID>', ' '.join(logs.output))
         self.assertEqual(self.feed('GP'), [])
         self.assertEqual(self.citizen_row(ada)['avatar_link'], None)
+
+    def test_an_application_without_a_photo_or_video_is_dropped(self):
+        # Review: an application with empty links was recorded, and so
+        # counted as an application on the chain for citizenship.
+        ada = self.user(A('ada'))
+        self.db.conn.execute('UPDATE profile SET general_public = 0 WHERE userid = ?', (ada,))
+        self.db.conn.commit()
+        for photo, video in (('', self.VIDEO_CID), (self.PHOTO, ''), (None, None)):
+            with self.assertLogs(tracker.logger, 'WARNING') as logs:
+                self.record(self.application(photo=photo, video=video), A('ada'))
+            self.assertIn('it has no', ' '.join(logs.output))
+        self.assertEqual(self.feed('GP'), [])
+        self.assertEqual(self.profile(ada)['general_public'], 0)
+        self.assertFalse(tracker.has_application_on_chain(self.db, ada))
+
+    def test_a_copy_under_another_spelling_of_the_cid_is_recognised(self):
+        import base64
+        victim = self.user(A('victim'))
+        mallory = self.user(A('mallory'))
+        v0 = 'Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw'
+        number = 0
+        for char in v0:
+            number = number * 58 + tracker.message_signature.BASE58.index(char)
+        v1 = 'b' + base64.b32encode(bytes([1, 0x70]) + number.to_bytes(34, 'big')).decode().lower().rstrip('=')
+        self.assertEqual(tracker.cid_key(v0), tracker.cid_key(v1))
+        self.ipfs[v1] = self.ipfs[v0] = {'data': {'firstName': 'Val', 'lastName': 'T', 'photo': self.PHOTO, 'video': self.VIDEO_CID}}
+        self.record(f'GP_{v0}', A('victim'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(f'GP_{v1}', A('mallory'))
+        self.assertIn('used by ' + A('victim'), ' '.join(logs.output))
+        self.assertEqual(self.feed('GP', userid=mallory), [])
+        self.assertEqual(len(self.feed('GP', userid=victim)), 1)
+
+    def test_a_record_that_names_an_empty_address_is_not_credited(self):
+        mallory = self.user(A('mallory'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(self.application(cid='QmEmpty', civic=''), A('mallory'))
+        self.assertIn('names no address', ' '.join(logs.output))
+        self.assertEqual(self.feed('GP', userid=mallory), [])
 
     def test_a_bare_cid_is_stored_as_a_gateway_link(self):
         ada = self.user(A('ada'))

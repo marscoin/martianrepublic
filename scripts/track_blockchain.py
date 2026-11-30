@@ -49,6 +49,7 @@ from datetime import timezone, timedelta
 import re
 import secrets
 import string
+import base64
 import vote_validation
 import record_author
 import message_signature
@@ -622,6 +623,41 @@ APPLICATION_LINKS = {'avatar_link': ('photo', 'avatar_link'), 'liveness_link': (
 APPLICATION_DEFAULTS = {'firstname': 'DefaultFirstName', 'lastname': 'DefaultLastName'}
 
 
+def _varint(data, at):
+    """(value, next position) of an unsigned varint in data, or (None, at)."""
+    value, shift = 0, 0
+    while at < len(data) and shift < 63:
+        byte = data[at]
+        value |= (byte & 0x7F) << shift
+        at += 1
+        if not byte & 0x80:
+            return value, at
+        shift += 7
+    return None, at
+
+
+def cid_key(cid):
+    """
+    What a CID names, independent of how it is written: the codec and the
+    multihash. A CIDv0 (Qm...) and its CIDv1 form (b...) name the same
+    document and get the same key. None when it is not a CID.
+    """
+    if not isinstance(cid, str) or not CID_PATTERN.match(cid):
+        return None
+    if cid.startswith('Qm'):
+        number = 0
+        for char in cid:
+            number = number * 58 + message_signature.BASE58.index(char)
+        return f"112:{number.to_bytes(34, 'big').hex()}"  # dag-pb (0x70), sha2-256 multihash
+    try:
+        raw = base64.b32decode(cid[1:].upper() + '=' * (-len(cid[1:]) % 8))
+    except (ValueError, TypeError):
+        return None
+    version, at = _varint(raw, 0)
+    codec, at = _varint(raw, at) if version == 1 else (None, at)
+    return f"{codec}:{raw[at:].hex()}" if codec is not None and at < len(raw) else None
+
+
 def ipfs_link(value):
     """The gateway link for a photo or video reference, '' for none, or None when it is anything else."""
     if value is None or value == '':
@@ -653,11 +689,16 @@ def parse_application(document):
         link = ipfs_link(data.get(key))
         if link is None:
             return None, None, f"its {key} is not a link to {IPFS_GATEWAY}<CID>"
+        if not link:
+            return None, None, f"it has no {key}"
         fields[column] = link
-    named = data.get('civic', data.get('address')) if app else data.get('address')
+    if app:
+        named = data['civic'] if 'civic' in data else data.get('address')
+    else:
+        named = data.get('address')
     if named is not None and not isinstance(named, str):
         return None, None, "the address it names is not text"
-    return fields, named or None, None
+    return fields, named, None
 
 
 def update_or_insert_applicant(cur, db, addr, fields, userid):
@@ -1091,6 +1132,20 @@ def is_civic_address_of(cur, userid, address):
     return cur.fetchone() is not None
 
 
+def application_used_by_another(cur, cid, addr):
+    """
+    The address that used the same application record (the same document,
+    however its CID is written) on the chain before, if it is not addr.
+    """
+    key = cid_key(cid)
+    cur.execute("SELECT address, embedded_link FROM feed WHERE tag = 'GP' AND address <> %s AND blockid IS NOT NULL", (addr,))
+    for row in cur.fetchall():
+        used = str(row['embedded_link'] or '').rstrip('/').split('/')[-1]
+        if used == cid or (key is not None and cid_key(used) == key):
+            return row['address']
+    return None
+
+
 def cache_general_applications(cur, db, addr, head, body, userid, txid, height, blockdate):
     """
     Cache general public applications
@@ -1123,13 +1178,11 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     # recognised by the address the record names, or failing that by its CID
     # having been used by another address first.
     if named is not None and named != addr:
-        logger.warning(f"Application {txid} of user {userid} dropped: its record names {named}, not its sender {addr}")
+        logger.warning(f"Application {txid} of user {userid} dropped: its record names {named or 'no address'}, not its sender {addr}")
         return
-    cur.execute("SELECT address FROM feed WHERE tag = 'GP' AND embedded_link = %s AND address <> %s AND blockid IS NOT NULL LIMIT 1",
-                (embedded_link, addr))
-    used = cur.fetchone()
+    used = application_used_by_another(cur, body, addr)
     if used:
-        logger.warning(f"Application {txid} of user {userid} dropped: its record {body} was used by {used['address']} first")
+        logger.warning(f"Application {txid} of user {userid} dropped: its record {body} was used by {used} first")
         return
     message = "General Application"
     insert_query = """
