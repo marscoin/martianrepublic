@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\CivicMoveApiController;
+use App\Http\Controllers\Api\CivicMoveRequestApiController;
 use App\Http\Controllers\Api\ClaimsNoticeApiController;
 use App\Http\Controllers\Api\CongressApiController;
 use App\Http\Controllers\Api\OrganizationApiController;
@@ -66,6 +67,12 @@ Route::post('/civic/move', [CivicMoveApiController::class, 'store'])->middleware
 Route::get('/civic/move/{ref}', [CivicMoveApiController::class, 'status'])->middleware('throttle:civic-move-status')->name('api_civic_move_status');
 // The civic address the signed-in account uses now.
 Route::get('/civic/identity', [CivicMoveApiController::class, 'identity'])->middleware(['auth:sanctum', 'throttle:civic-identity'])->name('api_civic_identity');
+
+// Citizen-approved identity moves: chain records (MV_, MA_, MX_) read back
+// for the app, and the citizen's to-do list. Read only.
+Route::get('/civic/move-requests', [CivicMoveRequestApiController::class, 'index'])->middleware(['auth:sanctum', 'throttle:civic-move-requests'])->name('api_civic_move_requests');
+Route::get('/civic/move-requests/{txid}', [CivicMoveRequestApiController::class, 'show'])->where('txid', '[0-9a-f]{64}')->middleware('throttle:civic-move-request')->name('api_civic_move_request');
+Route::get('/civic/todo', [CivicMoveRequestApiController::class, 'todo'])->middleware(['auth:sanctum', 'throttle:civic-todo'])->name('api_civic_todo');
 
 // Claims notice for wallets emptied in the November 2026 theft (public, off by
 // default). Opened and closed with `php artisan claims:notice`.
