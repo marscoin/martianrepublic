@@ -1027,7 +1027,7 @@ class ApiController extends Controller
         $threads = new Thread;
         $threads->category_id = 2;
         $threads->author_id = $uid;
-        $threads->title = $proposal->title;
+        $threads->title = mb_substr($proposal->title, 0, 255); // forum_threads.title is 255 characters
         $threads->first_post_id = $post_id;
         $threads->proposal_id = $prop_id;
         $threads->save();

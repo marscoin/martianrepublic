@@ -710,6 +710,59 @@ class Proposals(TrackerTestCase):
         row = self.db.one('SELECT title, description FROM proposals')
         self.assertEqual((len(row['title']), len(row['description'])), (500, 50000))
 
+    def test_numbers_from_ipfs_must_be_whole_numbers_in_range_or_the_tier_defaults_apply(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        self.ipfs[self.CID] = {'data': {'title': 'Water', 'category': 'regulation', 'participation': 'abc', 'threshold': 500,
+                                        'duration': True, 'expiration': 30}}
+        self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT tier, participation, threshold, duration, expiration FROM proposals')
+        self.assertEqual((row['tier'], row['participation'], row['threshold'], row['duration'], row['expiration']), ('operational', 25, 60, 14, 30))
+
+    def test_a_record_without_a_title_or_data_object_is_dropped(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        for data in ({'title': '<b></b>', 'description': 'x'}, {'description': 'x'}, ['not', 'an', 'object'], {'title': 42}):
+            self.ipfs[self.CID] = {'data': data}
+            with self.assertLogs(tracker.logger, 'WARNING') as logs:
+                self.record(f'PR_{self.CID}', A('author'))
+            self.assertIn('dropped', ' '.join(logs.output))
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
+        self.assertEqual(self.db.all('SELECT * FROM forum_threads'), [])
+        self.assertEqual(self.feed('PR'), [])
+
+    def test_text_is_kept_within_what_the_proposals_table_can_store(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        self.db.conn.execute('UPDATE citizen SET firstname = ? WHERE userid = ?', ('F' * 80, author))
+        self.db.conn.commit()
+        self.ipfs[self.CID] = {'data': {'title': 'Water \U0001F680 for all ' + 'x' * 300, 'description': 'Go \U0001F30D!',
+                                        'category': ['poll'], 'threshold': 66}}
+        self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT title, description, category, tier, author, threshold FROM proposals')
+        self.assertTrue(row['title'].startswith('Water \ufffd for all'))
+        self.assertEqual(row['description'], 'Go \ufffd!')
+        self.assertEqual((row['category'], row['tier'], row['threshold'], len(row['author'])), ('', 'signal', 66, 50))
+        self.assertEqual(len(self.db.one('SELECT title FROM forum_threads')['title']), 255)
+
+    def test_a_proposal_the_database_refuses_leaves_no_thread_or_feed_entry_behind(self):
+        # Under strict SQL a value the table cannot hold fails the insert, after
+        # the forum thread was written. The whole record is undone; the block goes on.
+        self.user(A('author'), citizen=True, ct_block=10)
+        execute = self.db.execute
+
+        def strict(query, params=()):
+            if query.lstrip().startswith('INSERT INTO proposals'):
+                raise tracker.MySQLdb.DataError(1366, "Incorrect string value for column 'title'")
+            return execute(query, params)
+        self.db.execute = strict
+        transaction = {'txid': 'c' * 64, 'vin': [{'txid': 'f' * 64, 'vout': 0}],
+                       'vout': [{'value': 1, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('author')}},
+                                {'value': 0, 'scriptPubKey': {'asm': 'OP_RETURN ' + f'PR_{self.CID}'.encode().hex()}}]}
+        tracker.get_tx_details = {'f' * 64: {'vout': [{'value': 2, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('author')}}]}}.get
+        with self.assertLogs(tracker.logger, 'ERROR') as logs:
+            tracker.process_transaction(self.db, self.db, transaction, 100, MINED, 'blockhash')
+        self.assertIn('skipped: DataError', ' '.join(logs.output))
+        self.assertEqual(self.db.all('SELECT * FROM forum_threads'), [])
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
+        self.assertEqual(self.feed('PR'), [])
 
 class PlainText(unittest.TestCase):
     @unittest.skipIf(tracker is None, 'tracker dependencies not installed')

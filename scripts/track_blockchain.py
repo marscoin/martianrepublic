@@ -1147,6 +1147,13 @@ TIER_SOLS = {
     'constitutional': (60, 30, 0),
 }
 CATEGORY_TIERS = {'poll': 'signal', 'regulation': 'operational', 'statute': 'legislative', 'law': 'legislative', 'amendment': 'constitutional'}
+# (quorum percent, threshold percent), as in app/Includes/GovernanceTiers.php.
+TIER_RULES = {
+    'signal': (10, 51),
+    'operational': (25, 60),
+    'legislative': (40, 66),
+    'constitutional': (50, 75),
+}
 
 
 def proposal_tier(category):
@@ -1209,7 +1216,52 @@ def proposal_description(proposal_data):
     return plain_text(proposal_data.get('description'), PROPOSAL_DESCRIPTION_MAX)
 
 
-def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate):
+def basic_plane(text):
+    """
+    The text with characters beyond the Basic Multilingual Plane (emoji, say)
+    replaced by U+FFFD: the proposals table is utf8mb3, which cannot store
+    them, and under strict SQL the whole row would be refused.
+    """
+    return ''.join(char if ord(char) <= 0xFFFF else '\ufffd' for char in text)
+
+
+def whole_number(value, lowest, highest, default):
+    """An integer field from IPFS within [lowest, highest], or the default for anything else."""
+    if type(value) is int and lowest <= value <= highest:
+        return value
+    return default
+
+
+def proposal_fields(proposal_data):
+    """
+    (the columns of a proposal, None) from its record on IPFS, or (None,
+    reason) when it is not a proposal. The website's rules apply: a title is
+    required, the tier follows the category, and quorum, threshold, voting
+    sols and sunset sols default to the tier's (they are shown, not used for
+    the result, which always applies the tier's rules).
+    """
+    if not isinstance(proposal_data, dict):
+        return None, "its data is not an object"
+    title = basic_plane(proposal_title(proposal_data))
+    if not title:
+        return None, "it has no title"
+    category = basic_plane(plain_text(proposal_data.get('category'), 50))
+    tier = proposal_tier(category)
+    quorum, threshold = TIER_RULES[tier]
+    voting, _, sunset = TIER_SOLS[tier]
+    return {
+        'title': title,
+        'description': basic_plane(proposal_description(proposal_data)),
+        'category': category,
+        'tier': tier,
+        'participation': whole_number(proposal_data.get('participation'), 0, 100, quorum),
+        'threshold': whole_number(proposal_data.get('threshold'), 0, 100, threshold),
+        'duration': whole_number(proposal_data.get('duration'), 0, 100000, voting),
+        'expiration': whole_number(proposal_data.get('expiration'), 0, 100000, sunset),
+    }, None
+
+
+def confirm_precreated_proposal(cur, existing, fields, addr, txid, blockdate):
     """
     Confirms a proposal the website recorded before its block was mined. Its
     title, description and category are taken from the record on IPFS that the
@@ -1217,10 +1269,7 @@ def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockd
     copy is only a preview. When that changes the tier, the lifecycle is
     counted from the block.
     """
-    title = proposal_title(proposal_data)
-    description = proposal_description(proposal_data)
-    category = proposal_data.get('category', '')
-    tier = proposal_tier(category)
+    title, description, category, tier = fields['title'], fields['description'], fields['category'], fields['tier']
     if (existing['title'], existing['description'], existing['category']) != (title, description, category):
         logger.warning(f"Proposal {existing['id']}: the website's copy differed from the record on IPFS; the record is used")
     cur.execute("UPDATE proposals SET mined = %s, txid = %s, public_address = %s, title = %s, description = %s, category = %s "
@@ -1252,7 +1301,10 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
     if not ipfs_data or 'data' not in ipfs_data:
         logger.error(f"IPFS data not accessible for hash: {body}. Skipping caching voting proposal.")
         return
-    proposal_data = ipfs_data['data']
+    fields, reason = proposal_fields(ipfs_data['data'])
+    if reason:
+        logger.warning(f"Proposal {txid} of user {userid} dropped: {reason}")
+        return
 
     # The website records a proposal as soon as it is published. When this
     # tracker later sees the same transaction mined, it confirms that row
@@ -1267,12 +1319,12 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
                            f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
             return
         if existing['mined'] is None:
-            confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate)
-            cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
+            confirm_precreated_proposal(cur, existing, fields, addr, txid, blockdate)
+            cur.execute(FEED_UPSERT, (addr, userid, head, fields['title'], embedded_link, txid, height, blockdate))
         logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
         return
 
-    author_name = get_author_name_by_user_id(cur, userid)
+    author_name = basic_plane(get_author_name_by_user_id(cur, userid) or '')[:50]  # proposals.author is 50 characters
     if not author_name:
         logger.error(f"Author name not found for user ID {userid}.")
         return
@@ -1280,17 +1332,17 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
     # The feed entry, the forum thread and the proposal are written together
     # or not at all: the record's savepoint (process_transaction) undoes the
     # others when one fails.
-    cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
+    cur.execute(FEED_UPSERT, (addr, userid, head, fields['title'], embedded_link, txid, height, blockdate))
     cur.execute(
         "INSERT INTO forum_threads (category_id, author_id, title, proposal_id, created_at, updated_at) VALUES (2, %s, %s, NULL, NOW(), NOW())",
-        (userid, proposal_title(proposal_data) or 'Voting Proposal'),
+        (userid, fields['title'][:255]),
     )
     forum_thread_id = cur.lastrowid
 
     # A proposal first seen on the chain (published from the mobile
     # app, say) gets the same lifecycle the website would give it,
     # counted from the block that carried it.
-    tier = proposal_tier(proposal_data.get('category', ''))
+    tier = fields['tier']
     lifecycle = proposal_lifecycle(tier, blockdate)
     insert_proposal_query = """
     INSERT INTO proposals (user_id, title, description, category, participation, duration, threshold, expiration, txid, public_address, ipfs_hash, created_at, updated_at, mined, author, discussion, tier, status, active, screening_ends_at, voting_ends_at, timelock_ends_at, sunset_at) 
@@ -1298,13 +1350,13 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
     """
     cur.execute(insert_proposal_query, (
         userid,
-        proposal_title(proposal_data),
-        proposal_description(proposal_data),
-        proposal_data.get('category', ''),
-        proposal_data.get('participation', 0),
-        proposal_data.get('duration', 0),
-        proposal_data.get('threshold', 0),
-        proposal_data.get('expiration', 0),
+        fields['title'],
+        fields['description'],
+        fields['category'],
+        fields['participation'],
+        fields['duration'],
+        fields['threshold'],
+        fields['expiration'],
         txid,
         addr,
         embedded_link,
