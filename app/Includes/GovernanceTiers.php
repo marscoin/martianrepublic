@@ -196,6 +196,12 @@ class GovernanceTiers
             return 'voting';
         }
 
+        // Voting has closed, and the result waits until the chain tracker
+        // has counted every vote cast in time (ProposalService::syncPhases).
+        if ($proposal->status === 'voting' && $proposal->voting_ends_at) {
+            return 'counting';
+        }
+
         // Timelock phase
         if ($proposal->timelock_ends_at && $now->lt(Carbon::parse($proposal->timelock_ends_at))) {
             return 'timelock';

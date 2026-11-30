@@ -158,6 +158,7 @@ test('a closed vote is decided only once the chain tracker has counted past its 
     $this->trackerSettledAt('2026-11-30 11:59:59');
     (new ProposalService)->syncPhases();
     expect($proposal->refresh()->status)->toBe('voting');
+    expect(GovernanceTiers::currentPhase($proposal))->toBe('counting');
 
     // A vote mined in time is counted when the tracker gets to it.
     DB::table('votes')->insert(['proposal_id' => $proposal->id, 'vote' => 'N', 'txid' => 'late-but-in-time']);

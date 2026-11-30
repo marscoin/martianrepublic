@@ -709,6 +709,15 @@
                                     <x-countdown-timer :proposal-id="$proposal->id" :end-time="$votingEnd" :start-time="$proposal->mined" />
                                 </div>
 
+                            {{-- ========== VOTES BEING COUNTED ========== --}}
+                            @elseif(($lifecyclePhase ?? '') === 'counting')
+                                <div class="sidebar-panel">
+                                    <div class="sidebar-panel-title">Counting Votes</div>
+                                    <p style="font-size:13px; color:var(--mr-text-dim); margin:0; line-height:1.6;">
+                                        Voting has closed. The result is decided once every vote cast in time is confirmed on the chain, usually within the hour.
+                                    </p>
+                                </div>
+
                             {{-- ========== TIMELOCK PHASE ========== --}}
                             @elseif(($lifecyclePhase ?? '') === 'timelock')
                                 <div class="sidebar-panel" style="border:1px solid rgba(0,228,255,0.2);">
