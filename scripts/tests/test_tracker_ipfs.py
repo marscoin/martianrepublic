@@ -91,7 +91,7 @@ class Fetching(unittest.TestCase):
             tracker.fetch_ipfs_data(CID)
 
     def test_gateway_errors_and_timeouts_are_unavailable_not_invalid(self):
-        for status in (404, 429, 502, 504):
+        for status in (403, 404, 410, 429, 502, 504):
             self.gateway(FakeResponse(status=status))
             with self.assertRaises(tracker.IpfsUnavailable):
                 tracker.fetch_ipfs_data(CID)

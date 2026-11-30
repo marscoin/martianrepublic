@@ -536,11 +536,10 @@ def fetch_ipfs_data(ipfs_hash):
     except requests.RequestException as e:
         raise IpfsUnavailable(f"IPFS gateway: {e.__class__.__name__}")
     try:
-        if response.status_code in (404, 408, 429) or response.status_code >= 500:
-            raise IpfsUnavailable(f"IPFS gateway answered {response.status_code}")
+        # Any answer but 200 says something about the gateway (not found yet,
+        # rate limited, refused by a firewall), not about the document.
         if response.status_code != 200:
-            logger.error(f"IPFS document {ipfs_hash} refused by the gateway ({response.status_code})")
-            return None
+            raise IpfsUnavailable(f"IPFS gateway answered {response.status_code}")
         declared = response.headers.get('Content-Length')
         if declared and declared.isdigit() and int(declared) > IPFS_MAX_BYTES:
             logger.error(f"IPFS document {ipfs_hash} is larger than {IPFS_MAX_BYTES} bytes")
