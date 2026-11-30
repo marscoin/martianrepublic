@@ -217,7 +217,8 @@ class StatusController extends Controller
     /**
      * Whether the tracker has processed the chain up to (nearly) its tip.
      *
-     * Judged by block height where the node's height is known. Marscoin can
+     * Judged by block height where the node's height is known, allowing for
+     * the confirmations the tracker waits for. Marscoin can
      * go half an hour or more without a block, so "nothing processed lately"
      * says nothing about the tracker. Without a height, fall back to that
      * time-based guess.
@@ -225,7 +226,10 @@ class StatusController extends Controller
     private function trackerIsCurrent($nodeHeight): bool
     {
         if (is_numeric($nodeHeight) && (int) $nodeHeight > 0) {
-            return (int) DB::table('feed_log')->max('block') >= (int) $nodeHeight - self::TRACKER_MAX_BLOCKS_BEHIND;
+            // The tracker waits for confirmations before it reads a block.
+            $waiting = max((int) config('blockchain.tracker_confirmations', 6), 1) - 1;
+
+            return (int) DB::table('feed_log')->max('block') >= (int) $nodeHeight - $waiting - self::TRACKER_MAX_BLOCKS_BEHIND;
         }
 
         return $this->getLastProcessedTimestamp()->diffInMinutes(Carbon::now()) <= 15;

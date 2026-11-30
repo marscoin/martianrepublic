@@ -1,0 +1,71 @@
+# The chain tracker: operating notes
+
+The tracker (`scripts/track_blockchain.py`, run as `blockanalyzer.service`) reads Marscoin blocks in order and records the Republic's chain records (applications, endorsements, proposals, votes, posts, logbook entries, identity moves) in the database. The chain is the source of truth; the database follows it. See `docs/SECURITY_RULES.md`.
+
+It runs from `scripts/` (it reads `../.env` and writes `./track_marscoin.log`).
+
+## Settings (`.env`)
+
+All are optional; the defaults are shown.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TRACKER_CONFIRMATIONS` | 6 | A block is processed once it has this many confirmations. The website reads the same setting for the status page. |
+| `TRACKER_SETTLE_BLOCKS` | 3 | How deep the block whose median time is past the end of a vote must be before the website decides the proposal (see below). |
+| `IPFS_CONNECT_TIMEOUT` / `IPFS_READ_TIMEOUT` | 5 / 10 s | Timeouts for one IPFS read. |
+| `IPFS_FETCH_SECONDS` | 15 s | Overall limit for one IPFS read. |
+| `IPFS_MAX_BYTES` | 65536 | Largest record document read; a larger one is invalid. |
+| `IPFS_FETCHES_PER_BLOCK` / `IPFS_SECONDS_PER_BLOCK` | 20 / 60 s | IPFS budget of one block. Records over it wait in `chain_record_queue`. |
+| `IPFS_MOVE_FETCHES_PER_BLOCK` | 3 | Share of that budget for move requests (`MV_`), which anyone can send. |
+| `IPFS_QUEUE_FETCHES` / `IPFS_QUEUE_SECONDS` | 10 / 30 s | Budget for reading queued records, after each block and while waiting for one. |
+| `IPFS_FAILED_SECONDS` | 900 | A CID that could not be read is not asked for again for this long. An invalid one is never asked for again (until a restart). |
+| `IPFS_RETRY_SECONDS` / `IPFS_RETRY_ATTEMPTS` | 300 / 20 | First delay before a queued record is tried again (it doubles, up to 6 hours), and how many attempts before it is marked `failed` (about four days). |
+
+## How far the tracker has read: `tracker_state`
+
+With every block it processes, the tracker writes one row, `tracker_state` (id 1): the block's height, hash, time and median time (UTC), and the median time of the block `TRACKER_SETTLE_BLOCKS` below it (`settled_median_time`).
+
+Median times only rise along a chain, so every vote whose block's median time is before `settled_median_time` has been counted. The website (`App\Services\TrackerProgress`, used by `ProposalService::syncPhases`) decides a proposal only once `settled_median_time` is past its `voting_ends_at`. A closed proposal therefore stays in `voting` for a while after its end: a block's median time (of the last 11 blocks) trails the clock by about six blocks, the tracker waits for `TRACKER_CONFIRMATIONS`, and then `TRACKER_SETTLE_BLOCKS` more. With the defaults that is about 14 blocks, roughly half an hour, longer when blocks are slow. If the tracker stops, nothing is decided until it catches up: no result is ever computed from a partial count.
+
+## When something cannot be read
+
+- **The node fails** (an RPC error, a transaction or input that cannot be looked up): the whole block is abandoned and read again after a pause (5 seconds, doubling up to 5 minutes). Nothing of it is recorded in `feed_log`. The log shows `The node failed (...)`. The tracker needs `txindex=1` on the node.
+- **An IPFS document cannot be read now** (timeout, gateway error) or the block's IPFS budget is spent: the record waits in `chain_record_queue` with status `pending` and is tried again later, records of accounts before move requests. It is processed as it would have been at its block, but against the registry as it is when it is read. After `IPFS_RETRY_ATTEMPTS` it is marked `failed` (logged at ERROR). To try a failed record again: `UPDATE chain_record_queue SET status = 'pending', attempts = 0, next_attempt_at = UTC_TIMESTAMP() WHERE txid = '<txid>';`
+- **An IPFS document is invalid** (not a JSON object, larger than `IPFS_MAX_BYTES`, or not what its record says): the record is dropped with a log line. A document is content-addressed, so it cannot become valid later.
+- A queued record whose block left the chain is marked `dropped`.
+
+Useful queries:
+
+```sql
+SELECT status, reason, COUNT(*) FROM chain_record_queue GROUP BY status, reason;
+SELECT txid, height, record, attempts, next_attempt_at, last_error FROM chain_record_queue WHERE status IN ('pending', 'failed') ORDER BY height;
+```
+
+## Recovering from a chain reorganization
+
+The tracker reads a block only once it has `TRACKER_CONFIRMATIONS` confirmations, and checks that each block builds on the last block it processed (`previousblockhash` against `feed_log.hash`). When it does not, the node has switched to another branch below the tracker's position. The tracker then **stops processing blocks**, writes nothing, and logs at CRITICAL (repeated hourly while it stays stopped):
+
+```
+CHAIN REORGANIZATION at height H: the node's block H builds on <hash>, but the tracker processed <hash> at height H-1. The chains agree up to height F: feed_log rows from F+1 to H-1 name blocks that are no longer on the chain, ...
+```
+
+The status page then shows BlockAnalyzer as behind, and `status:watch` emails the operators. The tracker does not roll back by itself: records written from the lost blocks may have granted citizenship, counted votes or applied a move, and most of their transactions are usually mined again in the new branch.
+
+To recover (F and H are the heights from the log line):
+
+1. **Check the node.** `marscoin-cli getblockchaininfo` should show the expected chain and be in sync. Compare `marscoin-cli getblockhash F` and `getblockhash F+1` with `SELECT block, hash FROM feed_log WHERE block BETWEEN F AND H ORDER BY block, id;`. If the log says no common block was found within 1000 heights, stop: the node is likely on the wrong chain. Do not delete anything.
+2. **List what was written from the lost blocks** (read only):
+   ```sql
+   SELECT id, tag, userid, address, txid, blockid FROM feed WHERE blockid > F ORDER BY blockid;
+   SELECT id, proposal_id, vote, txid, block FROM votes WHERE block > F;
+   SELECT id, txid, user_id, status, opened_height, applied_height FROM civic_move_requests WHERE opened_height > F OR applied_height > F;
+   SELECT id, request_id, voter_user_id, txid, height FROM civic_move_votes WHERE height > F;
+   SELECT id, txid, height, status FROM chain_record_queue WHERE height > F;
+   ```
+   So far (2026-11) none of the 24 blocks the tracker processed off the active chain carried a civic record; then all of these are empty and you can go to step 4.
+3. **For each transaction listed**, run `marscoin-cli getrawtransaction <txid> 1`. If it is in a block of the active chain (`confirmations` > 0), its record stands: the tracker reads it again from its new block (feed rows are updated in place, and votes, move requests and move votes are recognised by txid). If it is not (unknown, or only in the mempool), its record no longer has a basis on the chain. Do not delete such rows on your own: write them down and review them with the owner, because undoing a citizenship (CT, `profile.citizen`), a counted vote or an applied move needs a decision.
+4. **Let the tracker read the active chain from F+1:**
+   ```sql
+   DELETE FROM feed_log WHERE block > F;
+   ```
+   No restart is needed: the tracker checks again every 5 minutes and logs `Processing resumed ...`. It then reads F+1 onwards; queued records from lost blocks are marked `dropped`.

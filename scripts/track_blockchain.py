@@ -221,23 +221,68 @@ def chain_tip():
     return tip
 
 
+# A block is processed only once it has this many confirmations (it and
+# TRACKER_CONFIRMATIONS - 1 blocks on top), so that the usual short
+# reorganisations happen before the tracker reads it.
+TRACKER_CONFIRMATIONS = max(env_number('TRACKER_CONFIRMATIONS', 6), 1)
+
+
+class ChainReorganized(Exception):
+    """
+    The block after the last one processed does not build on it: the node
+    has switched to another chain. The tracker stops; an operator recovers
+    (docs/TRACKER.md). Rolling back by guesswork could undo citizenship,
+    votes or moves that still stand.
+    """
+
+    def __init__(self, height, stored_hash, previous_hash, fork_height=None):
+        self.height, self.stored_hash, self.previous_hash, self.fork_height = height, stored_hash, previous_hash, fork_height
+        super().__init__(f"block {height} builds on {previous_hash}, but the tracker processed {stored_hash} at height {height - 1}")
+
+
+def fork_height(cur, height, limit=1000):
+    """
+    The highest processed height below `height` whose block is still on the
+    node's active chain (the chains agree up to it), or None when there is
+    none within `limit` blocks. Read only.
+    """
+    for candidate in range(height - 1, max(height - 1 - limit, 0), -1):
+        cur.execute("SELECT hash FROM feed_log WHERE block = %s ORDER BY id DESC LIMIT 1", (candidate,))
+        row = cur.fetchone()
+        if row and row['hash'] == node_call("getblockhash", candidate):
+            return candidate
+    return None
+
+
 def load_next_block(cur):
     """
     The next block to process, after the last one in feed_log, or None when
-    the node has none yet. Raises ChainReadError when the node fails.
+    the node has none with TRACKER_CONFIRMATIONS confirmations yet. Raises
+    ChainReadError when the node fails, and ChainReorganized when the next
+    block does not build on the last one processed.
     """
     # A dropped database connection must reach the main loop, which
     # reconnects. Swallowing it here once left the tracker idle for months.
-    cur.execute('SELECT * FROM feed_log ORDER BY block DESC LIMIT 1')
+    cur.execute('SELECT * FROM feed_log ORDER BY block DESC, id DESC LIMIT 1')
     last_processed_block = cur.fetchone()
     next_block_height = last_processed_block['block'] + 1 if last_processed_block else 1
-    if chain_tip() < next_block_height:
+    if chain_tip() - next_block_height + 1 < TRACKER_CONFIRMATIONS:
         return None
-    return block_at(next_block_height)
+    block = block_at(next_block_height)
+    if block.confirmations < TRACKER_CONFIRMATIONS:
+        return None
+    if last_processed_block and last_processed_block['hash'] and block.previous_hash != last_processed_block['hash']:
+        raise ChainReorganized(block.height, last_processed_block['hash'], block.previous_hash, fork_height(cur, block.height - 1))
+    return block
 
 
 def get_specific_block_details(cur, block_height):
-    return block_at(block_height)
+    """A block to process by hand. Refused (None) until it has TRACKER_CONFIRMATIONS confirmations."""
+    block = block_at(block_height)
+    if block.confirmations < TRACKER_CONFIRMATIONS:
+        logger.error(f"Block {block_height} has {block.confirmations} confirmation(s); it is processed once it has {TRACKER_CONFIRMATIONS}")
+        return None
+    return block
 
 
 def utc_datetime(unix_time):
@@ -2159,7 +2204,8 @@ def process_next_block(db, cur):
     """
     Processes the next block, if the node has one, and records it in
     feed_log. Returns the block, or None when there is none yet. Raises
-    ChainReadError (and database errors) without recording anything.
+    ChainReadError, ChainReorganized (and database errors) without
+    recording anything.
     """
     block = load_next_block(cur)
     if block is None:
@@ -2170,8 +2216,63 @@ def process_next_block(db, cur):
     return block
 
 
+REORG_RECHECK_SECONDS = 300
+REORG_ALERT_SECONDS = 3600
+
+
+class LoopState:
+    def __init__(self):
+        self.chain_failures = 0
+        self.halted = None  # the ChainReorganized that stopped the tracker
+        self.halt_alerted_at = None
+
+
+def reorganization_alert(error):
+    fork = (f"The chains agree up to height {error.fork_height}: feed_log rows from {error.fork_height + 1} to {error.height - 1} "
+            "name blocks that are no longer on the chain, and records written from them may not stand."
+            if error.fork_height is not None else "No common block was found in the last 1000 processed heights.")
+    return (f"CHAIN REORGANIZATION at height {error.height}: the node's block {error.height} builds on {error.previous_hash}, "
+            f"but the tracker processed {error.stored_hash} at height {error.height - 1}. {fork} "
+            "The tracker has stopped processing blocks and will not resume by itself. "
+            "Recover as docs/TRACKER.md describes ('Recovering from a chain reorganization').")
+
+
+def tracker_step(db, cur, state):
+    """
+    One turn of the main loop: the next block, then records waiting in the
+    queue. Returns how many seconds to wait before the next turn.
+    """
+    try:
+        block = process_next_block(db, cur)
+    except ChainReorganized as e:
+        db.rollback()
+        now = time.monotonic()
+        if state.halt_alerted_at is None or now - state.halt_alerted_at >= REORG_ALERT_SECONDS:
+            logger.critical(reorganization_alert(e))
+            state.halt_alerted_at = now
+        state.halted = e
+        return REORG_RECHECK_SECONDS
+    except ChainReadError as e:
+        # Nothing of the block was recorded as processed: it is read
+        # again, from the start, once the node answers.
+        db.rollback()
+        state.chain_failures += 1
+        delay = chain_retry_delay(state.chain_failures)
+        logger.error(f"The node failed ({e}); the block is read again in {delay} s")
+        return delay
+    if state.halted is not None:
+        logger.warning(f"Processing resumed at block {block.height if block else 'tip'} after the halt at height {state.halted.height}")
+        state.halted = state.halt_alerted_at = None
+    state.chain_failures = 0
+    drain_record_queue(cur, db)
+    if block is None:
+        logger.info("Waiting for next block...")
+        return 30
+    return 0
+
+
 def main_loop():
-    logger.info("Starting...")
+    logger.info(f"Starting... (blocks are processed at {TRACKER_CONFIRMATIONS} confirmations)")
     db, cur = db_connect()
     if not db or not cur:  # Check if initial connection failed
         logger.critical("Initial database connection failed. Exiting.")
@@ -2179,31 +2280,24 @@ def main_loop():
 
     # Check if a specific block height is provided as an argument
     specific_block_height = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    chain_failures = 0
+    state = LoopState()
 
     while True:
         try:
             if specific_block_height:
                 # Process the specific block
                 block = get_specific_block_details(cur, specific_block_height)
+                if block is None:
+                    break
                 logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
                 process_block_transactions(db, cur, block.hash, block.height, block.mined)
                 record_block_processed(cur, db, block)
                 break  # Exit after processing the specific block
-            block = process_next_block(db, cur)
-            chain_failures = 0
-            drain_record_queue(cur, db)
-            if block is None:
-                logger.info("Waiting for next block...")
-                time.sleep(30)  # Delay if there's no new block to process
+            time.sleep(tracker_step(db, cur, state))
         except ChainReadError as e:
-            # Nothing of the block was recorded as processed: it is read
-            # again, from the start, once the node answers.
             db.rollback()
-            chain_failures += 1
-            delay = chain_retry_delay(chain_failures)
-            logger.error(f"The node failed ({e}); the block is read again in {delay} s")
-            time.sleep(delay)
+            logger.error(f"The node failed ({e}); trying again in 30 s")
+            time.sleep(30)
         except MySQLdb.Error as e:
             logger.error("Database error occurred: %s", e)
             time.sleep(5)

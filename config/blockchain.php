@@ -97,4 +97,16 @@ return [
     */
     'status_alert_emails' => env('STATUS_ALERT_EMAILS', ''),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Chain tracker
+    |--------------------------------------------------------------------------
+    |
+    | The tracker (scripts/track_blockchain.py) processes a block only once
+    | it has this many confirmations; it reads the same TRACKER_CONFIRMATIONS
+    | from .env. The status page allows for that lag.
+    |
+    */
+    'tracker_confirmations' => (int) env('TRACKER_CONFIRMATIONS', 6),
+
 ];

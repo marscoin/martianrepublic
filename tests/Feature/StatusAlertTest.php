@@ -85,9 +85,11 @@ test('the tracker is judged by how far behind the chain it is, not by how long s
     $current->setAccessible(true);
 
     expect($current->invoke($controller, 3598363))->toBeTrue();
-    expect($current->invoke($controller, 3598366))->toBeTrue();
+    // The tracker waits for 6 confirmations, so it trails the node by 5 blocks, plus 3 of slack.
+    expect(config('blockchain.tracker_confirmations'))->toBe(6);
+    expect($current->invoke($controller, 3598371))->toBeTrue();
     // Really behind: the node is far ahead of what was processed.
-    expect($current->invoke($controller, 3598367))->toBeFalse();
+    expect($current->invoke($controller, 3598372))->toBeFalse();
     expect($current->invoke($controller, 3700000))->toBeFalse();
     // Node height unknown: fall back to the time-based guess.
     expect($current->invoke($controller, null))->toBeFalse();
