@@ -2274,6 +2274,11 @@ def tracker_step(db, cur, state):
     One turn of the main loop: the next block, then records waiting in the
     queue. Returns how many seconds to wait before the next turn.
     """
+    # Start from a fresh transaction. The connection does not autocommit, so
+    # the reads of an idle turn would otherwise keep one snapshot open (under
+    # REPEATABLE READ) and the next block would be read against a registry as
+    # it was minutes ago: an address retired since would still act.
+    db.rollback()
     try:
         block = process_next_block(db, cur)
     except ChainReorganized as e:

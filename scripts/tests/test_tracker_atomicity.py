@@ -25,6 +25,18 @@ class OneTransactionPerBlock(FailureTestCase):
         tracker.load_next_block = lambda cur: tracker.Block(self.fake_node('getblock', f'{height:064x}'))
         return tracker.tracker_step(self.db, self.db, tracker.LoopState())
 
+    def test_each_turn_reads_in_a_fresh_transaction(self):
+        # The connection does not autocommit: without this, an idle turn's
+        # reads would pin a snapshot of the registry until the next block.
+        calls = []
+        execute, rollback = self.db.execute, self.db.rollback
+        self.db.execute = lambda query, params=(): (calls.append('execute'), execute(query, params))[1]
+        self.db.rollback = lambda: (calls.append('rollback'), rollback())[1]
+        tracker.load_next_block = lambda cur: (cur.execute('SELECT 1'), None)[1]
+        with self.assertLogs(tracker.logger, 'INFO'):
+            tracker.tracker_step(self.db, self.db, tracker.LoopState())
+        self.assertEqual(calls[0], 'rollback')
+
     def test_a_block_that_fails_after_some_records_keeps_none_of_them(self):
         self.user(A('poster'))
         self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
