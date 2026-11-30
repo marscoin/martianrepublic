@@ -142,6 +142,11 @@ class AuthApiController extends Controller
         $wallet = CivicWallet::where('public_addr', $address)->first();
         if ($wallet) {
             $user = $wallet->user;
+        } elseif (($citizenAccount = $this->citizenAccount($address)) !== null) {
+            if ($citizenAccount === false) {
+                return redirect('/login')->withErrors(self::OTHER_CIVIC_WALLET);
+            }
+            $user = $citizenAccount;
         } else {
             // The new address of an open move request must not become
             // another account, or the move could never apply.
@@ -220,6 +225,11 @@ class AuthApiController extends Controller
             if ($wallet) {
                 // Wallet found, get the associated user
                 $user = $wallet->user;
+            } elseif (($citizenAccount = $this->citizenAccount($publicAddress)) !== null) {
+                if ($citizenAccount === false) {
+                    return response()->json(['error' => self::OTHER_CIVIC_WALLET], 403);
+                }
+                $user = $citizenAccount;
             } else {
                 // The new address of an open move request must not become
                 // another account, or the move could never apply.
@@ -247,6 +257,28 @@ class AuthApiController extends Controller
      * The account for an address that has no civic wallet yet, created on
      * its first signed sign-in (the app's token, or the QR code).
      */
+    private const OTHER_CIVIC_WALLET = 'This address is not the civic wallet of its account. Sign in with that account\'s civic wallet.';
+
+    /**
+     * The account of a citizen whose application address this is, for an
+     * address with no civic wallet row. Such a citizen signs in to their own
+     * account, as QR sign-in always did. When that account signs in with a
+     * different civic wallet, the address is refused (false) rather than
+     * made into a second account. Null when no citizen has this address.
+     */
+    private function citizenAccount(string $address): User|false|null
+    {
+        $citizen = Citizen::where('public_address', $address)->first();
+        if (! $citizen) {
+            return null;
+        }
+        if (CivicWallet::where('user_id', $citizen->userid)->exists()) {
+            return false;
+        }
+
+        return $citizen->user ?? false;
+    }
+
     private function accountForNewAddress(string $publicAddress): User
     {
         // Wallet not found, create a new user without a wallet

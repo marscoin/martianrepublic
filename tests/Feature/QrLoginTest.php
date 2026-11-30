@@ -256,3 +256,27 @@ test('the code is kept while fresh and replaced before it expires', function () 
     expect($next)->not->toBe($first);
     expect(session(MSession::SESSION_KEY))->toBe($next);
 });
+
+test('a citizen whose address has no civic wallet row signs in to their own account', function () {
+    $key = qrKey();
+    $ada = User::create(['fullname' => 'Ada', 'email' => 'ada@example.com', 'password' => Hash::make('x')]);
+    Citizen::create(['userid' => $ada->id, 'public_address' => $key->getAddress()]);
+    [$sid, $c, $t] = qrShown();
+    qrSign($this, $key, $sid, $c, $t)->assertOk();
+
+    $this->get('/api/wauth')->assertRedirect('/wallet/dashboard');
+    $this->assertAuthenticatedAs($ada);
+    expect(User::where('email', $key->getAddress().'@martianrepublic.org')->exists())->toBeFalse();
+});
+
+test('a citizen address of an account with another civic wallet is refused, not made a second account', function () {
+    $key = qrKey();
+    $ada = qrCitizen(qrKey());
+    Citizen::create(['userid' => $ada->id, 'public_address' => $key->getAddress()]);
+    [$sid, $c, $t] = qrShown();
+    qrSign($this, $key, $sid, $c, $t)->assertOk();
+
+    $this->get('/api/wauth')->assertRedirect('/login');
+    $this->assertGuest();
+    expect(User::where('email', $key->getAddress().'@martianrepublic.org')->exists())->toBeFalse();
+});
