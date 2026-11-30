@@ -202,7 +202,8 @@ class FeedApiController extends Controller
         }
 
         // Attempt to fetch the user's profile and additional data
-        $citizen = Citizen::where('public_address', $address)->first();
+        // The citizen record of that account; older records carry a different address.
+        $citizen = Citizen::where('public_address', $address)->first() ?? Citizen::where('userid', $martianWallet->user_id)->first();
         $profile = Profile::where('userid', $martianWallet->user_id)->first();
         $feedItems = Feed::where('userid', $martianWallet->user_id)->whereNotNull('mined')->whereNotIn('tag', ['GP', 'CT'])->orderBy('created_at', 'desc')->get();
 

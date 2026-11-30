@@ -297,3 +297,20 @@ test('the status is rate limited per account', function () {
     }
     sentBackStatus($this, $applicant)->assertStatus(429);
 });
+
+test('an application mined on the chain can be sent back even when the profile flag is missing', function () {
+    $citizen = sentBackMember('citizen');
+    $applicant = sentBackMember('resident');  // has_application = 0, as on older accounts
+    (new Feed)->forceFill(['userid' => $applicant['user']->id, 'address' => $applicant['address'], 'tag' => 'GP', 'txid' => 'gp'.$applicant['user']->id, 'mined' => now()])->save();
+
+    sendBack($this, $citizen, $applicant['address'])->assertOk();
+    expect(Citizen::where('userid', $applicant['user']->id)->value('avatar_link'))->toBeNull();
+});
+
+test('the public citizen lookup finds an account whose citizen record carries another address', function () {
+    $applicant = sentBackMember('applicant');
+    Citizen::where('userid', $applicant['user']->id)->update(['public_address' => 'MOlderApplicationAddress']);
+
+    $this->getJson('/api/citizen/'.$applicant['address'])->assertOk()
+        ->assertJsonPath('citizen.avatar_link', 'https://ipfs.marscoin.org/ipfs/QmPhoto'.$applicant['user']->id);
+});

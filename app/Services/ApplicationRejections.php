@@ -75,7 +75,11 @@ class ApplicationRejections
         // Only an open application: someone who applied and is not (yet) a citizen.
         $profile = Profile::where('userid', $applicantUserId)->first();
         $applicant = Citizen::where('userid', $applicantUserId)->first();
-        if (! $profile || (int) $profile->has_application !== 1 || ! $applicant || self::isCitizen($applicantUserId)) {
+        // Applied: the profile says so, or the application is mined on the chain
+        // (the same rule Home's endorse to-do uses to list someone).
+        $applied = ($profile && (int) $profile->has_application === 1)
+            || Feed::where('userid', $applicantUserId)->where('tag', 'GP')->whereNotNull('mined')->exists();
+        if (! $applied || ! $applicant || self::isCitizen($applicantUserId)) {
             Log::warning('Application rejection refused: not an open application', ['reporter' => $reporter->id, 'target' => $applicantUserId, 'field' => $field]);
 
             return self::NOT_OPEN;
