@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Includes\MarscoinECDSA;
 use App\Models\Citizen;
 use App\Models\CivicMove;
+use App\Models\CivicMoveRequest;
 use App\Models\CivicWallet;
 use App\Models\MSession;
 use App\Models\Profile;
@@ -120,6 +121,11 @@ class AuthApiController extends Controller
                     // If a citizen record exists, retrieve the associated user
                     $user = User::find($citizen->userid);
                 } else {
+                    // The new address of an open move request must not become
+                    // another account, or the move could never apply.
+                    if (CivicMoveRequest::awaitedAddress($mars_session->s)) {
+                        return redirect('/login')->withErrors('This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.');
+                    }
                     // Create a new user and citizen if no citizen record exists
                     $user = User::create([
                         'email' => $mars_session->s.'@martianrepublic.org',
@@ -198,6 +204,11 @@ class AuthApiController extends Controller
                 // Wallet found, get the associated user
                 $user = $wallet->user;
             } else {
+                // The new address of an open move request must not become
+                // another account, or the move could never apply.
+                if (CivicMoveRequest::awaitedAddress($publicAddress)) {
+                    return response()->json(['error' => 'This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.'], 403);
+                }
                 // Wallet not found, create a new user without a wallet
                 $user = User::where('email', $publicAddress.'@martianrepublic.org')->first();
                 if (! $user) {

@@ -7,10 +7,12 @@
  * writes these tables; the API only reads them.
  */
 
+use App\Includes\MarscoinECDSA;
 use App\Models\Ballot;
 use App\Models\Citizen;
 use App\Models\CivicWallet;
 use App\Models\Feed;
+use App\Models\MSession;
 use App\Models\Profile;
 use App\Models\RetiredAddress;
 use App\Models\User;
@@ -363,7 +365,7 @@ test('the to-do list is rate limited per account', function () {
 });
 
 // ---------------------------------------------------------------------------
-// The public feed
+// The public feed, and sign-in with an awaited new address
 // ---------------------------------------------------------------------------
 
 test('the feed includes move requests, approvals and objections', function () {
@@ -384,4 +386,44 @@ test('the feed includes move requests, approvals and objections', function () {
 
     expect($rows->pluck('tag')->all())->toBe(['MV', 'MX', 'MA', 'MV']);
     expect($rows->firstWhere('tag', 'MA'))->toMatchArray(['message' => $request->txid, 'blockid' => 1001, 'userid' => $voter['user']->id]);
+});
+
+test('the new address of an open move cannot become an account of its own on sign-in', function () {
+    $ada = mover('Ada');
+    $key = new MarscoinECDSA;
+    $key->generateRandomPrivateKey();
+    $request = openRequest($ada, ['new_address' => $key->getAddress()]);
+    $users = User::count();
+    $signIn = function () use ($key) {
+        $t = time();
+        $message = 'https://martianrepublic.org/api/token?a='.$key->getAddress().'&t='.$t;
+
+        return $this->postJson('/api/token', ['a' => $key->getAddress(), 't' => $t, 'm' => $message, 's' => $key->signMessage($message, true)]);
+    };
+    Carbon::setTestNow();
+
+    $signIn()->assertStatus(403)->assertJsonPath('error', fn ($error) => str_contains($error, 'waiting for a civic identity move'));
+    MSession::create(['sid' => 'sid-awaited', 'v' => '', 's' => $key->getAddress()]);
+    $this->get('/api/wauth?sid=sid-awaited')->assertRedirect('/login');
+    expect(User::count())->toBe($users);
+    expect(CivicWallet::where('public_addr', $key->getAddress())->exists())->toBeFalse();
+
+    // Once the tracker has applied the move, the new address signs in to the moved account.
+    DB::table('civic_move_requests')->where('id', $request->id)->update(['status' => 'applied']);
+    CivicWallet::where('user_id', $ada['user']->id)->update(['public_addr' => $key->getAddress()]);
+    $signIn()->assertOk()->assertJsonStructure(['token']);
+    expect($ada['user']->tokens()->count())->toBe(1);
+    expect(User::count())->toBe($users);
+});
+
+test('a closed request no longer holds its new address', function () {
+    $key = new MarscoinECDSA;
+    $key->generateRandomPrivateKey();
+    openRequest(mover('Ada'), ['new_address' => $key->getAddress(), 'status' => 'expired']);
+    Carbon::setTestNow();
+    $t = time();
+    $message = 'https://martianrepublic.org/api/token?a='.$key->getAddress().'&t='.$t;
+
+    $this->postJson('/api/token', ['a' => $key->getAddress(), 't' => $t, 'm' => $message, 's' => $key->signMessage($message, true)])
+        ->assertOk()->assertJsonStructure(['token']);
 });
