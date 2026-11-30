@@ -106,6 +106,8 @@ test('setting up the authenticator with a valid code passes the session', functi
     $who = twoFactorUser(authenticator: false);
     $secret = app(Google2FA::class)->generateSecretKey();
     $who['profile']->forceFill(['twofakey' => $secret])->save();
+    // The mailbox was confirmed (AuthenticatorEmailCheckTest covers that step).
+    session()->put(\App\Services\AuthenticatorEmailCheck::SESSION_KEY, ['user' => (string) $who['user']->id, 'confirmed' => true, 'expires' => time() + 600]);
 
     $this->actingAs($who['user'])->post('/twofa', ['secret' => app(Google2FA::class)->getCurrentOtp($secret)])
         ->assertRedirect('/wallet/dashboard');

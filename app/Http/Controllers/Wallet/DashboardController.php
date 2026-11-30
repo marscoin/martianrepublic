@@ -12,6 +12,8 @@ use App\Models\Profile;
 use App\Models\Proposal;
 use App\Models\RetiredAddress;
 use App\Models\User;
+use App\Services\AuthenticatorEmailCheck;
+use App\Services\CivicMove\CivicMoveService;
 use App\Services\TwoFactorSession;
 use App\Services\WalletKeyProof;
 use BaconQrCode\Renderer\Image\ImagickImageBackEnd;
@@ -56,12 +58,42 @@ class DashboardController extends Controller
         return redirect('/login');
     }
 
+    /**
+     * Before a first authenticator is bound, an account with a mailbox
+     * confirms it with an emailed code (AuthenticatorEmailCheck).
+     */
+    private function authenticatorEmailStep(Request $request)
+    {
+        $user = Auth::user();
+        $error = null;
+        if ($request->isMethod('post') && is_string($request->input('email_code'))) {
+            if (AuthenticatorEmailCheck::verify($user, $request->input('email_code'))) {
+                return redirect('/twofa');
+            }
+            $error = 'That code is not right, or it has expired. Check the email, or send a new code.';
+        } elseif (! AuthenticatorEmailCheck::pending($user) || ($request->isMethod('post') && $request->boolean('resend'))) {
+            if (! AuthenticatorEmailCheck::send($user)) {
+                $error = 'We could not send a code just now. Please wait a few minutes and try again.';
+            }
+        }
+
+        return View::make('wallet.hello2fa', [
+            'qrcode_image' => null,
+            'isvalid' => null,
+            'email_step' => ['hint' => CivicMoveService::emailHint((string) $user->email), 'error' => $error],
+        ]);
+    }
+
     protected function show2FA(Request $request)
     {
 
         if (Auth::check()) {
             $email = Auth::user()->email;
             $uid = Auth::user()->id;
+            if (! TwoFactorSession::hasAuthenticator(Profile::where('userid', '=', $uid)->first())
+                && AuthenticatorEmailCheck::required(Auth::user()) && ! AuthenticatorEmailCheck::confirmed(Auth::user())) {
+                return $this->authenticatorEmailStep($request);
+            }
             $google2fa = app(Google2FA::class);
             $secret = $request->input('secret');
             if ($secret) {
@@ -82,6 +114,7 @@ class DashboardController extends Controller
                     Cache::forget($cacheKey);
                     $profile->twofaset = 1;
                     $profile->save();
+                    AuthenticatorEmailCheck::forget();
                     $view->isvalid = 'Success';
                     // A valid code from the authenticator passes this session.
                     TwoFactorSession::markPassed(TwoFactorSession::BY_CODE);

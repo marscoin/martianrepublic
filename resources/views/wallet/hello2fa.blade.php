@@ -106,6 +106,47 @@
   <main class="mr-auth-page">
     <div class="container">
 
+      @if (!empty($email_step))
+        <div class="mr-form-card" style="max-width: 480px;">
+          <div class="mr-2fa-icon">
+            <i class="fa fa-envelope"></i>
+          </div>
+
+          <h2 style="font-family: 'Orbitron', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;">Confirm your email</h2>
+          <p class="mr-form-sub" style="font-family: 'JetBrains Mono', monospace; font-size: 11px;">
+            Before an authenticator is added to this account, enter the 6-digit code we emailed to {{ $email_step['hint'] }}.
+          </p>
+
+          @if ($email_step['error'])
+            <p class="mr-form-sub" style="color: var(--mr-red, #ef4444); font-family: 'JetBrains Mono', monospace; font-size: 11px;">{{ $email_step['error'] }}</p>
+          @endif
+
+          <form method="POST" action="/twofa">
+            @csrf
+            <div class="mr-form-group">
+              <input name="email_code" id="email_code" type="text" class="mr-2fa-input"
+                     placeholder="000000" maxlength="6" inputmode="numeric"
+                     autocomplete="one-time-code" tabindex="1" autofocus>
+            </div>
+            <div class="mr-form-group">
+              <button type="submit" class="mr-btn mr-btn-primary" tabindex="2" style="font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase;">
+                Continue <i class="fa fa-arrow-right"></i>
+              </button>
+            </div>
+          </form>
+
+          <form method="POST" action="/twofa">
+            @csrf
+            <input type="hidden" name="resend" value="1">
+            <button type="submit" class="mr-btn" style="background: none; border: none; color: var(--mr-text-dim); font-family: 'JetBrains Mono', monospace; font-size: 11px; text-decoration: underline;">Send a new code</button>
+          </form>
+
+          <div class="mr-form-footer">
+            <a href="/logout"><i class="fa fa-arrow-left"></i> &nbsp;Back to Login</a>
+          </div>
+        </div>
+      @endif
+
       @if (!is_null($qrcode_image))
         <div class="mr-form-card" style="max-width: 480px;">
           <div class="mr-2fa-icon">
