@@ -226,15 +226,15 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/api/discover', [DiscoveryController::class, 'discover']);
     Route::get('/api/address/{address}/transactions', [DiscoveryController::class, 'addressTransactions']);
     Route::get('/api/mars-price', [App\Http\Controllers\Wallet\ApiController::class, 'marsPrice']);
-    Route::get('/api/mars-txhistory', [App\Http\Controllers\Wallet\ApiController::class, 'marsTxHistory']);
-    Route::get('/api/mars-utxo-multi', [App\Http\Controllers\Wallet\ApiController::class, 'marsUtxoMulti']);
+    Route::get('/api/mars-txhistory', [App\Http\Controllers\Wallet\ApiController::class, 'marsTxHistory'])->middleware('throttle:wallet-history');
+    Route::get('/api/mars-utxo-multi', [App\Http\Controllers\Wallet\ApiController::class, 'marsUtxoMulti'])->middleware('throttle:wallet-utxos');
 
     // Civic wallet migration
     Route::get('/wallet/migrate', [App\Http\Controllers\Wallet\MigrationController::class, 'show'])->name('wallet.migrate');
     Route::post('/api/wallet/migrate/initiate', [App\Http\Controllers\Wallet\MigrationController::class, 'initiate']);
     Route::post('/api/wallet/migrate/confirm', [App\Http\Controllers\Wallet\MigrationController::class, 'confirm']);
     Route::get('/api/wallet/migrate/history', [App\Http\Controllers\Wallet\MigrationController::class, 'history']);
-    Route::post('/api/broadcast', [App\Http\Controllers\Wallet\ApiController::class, 'broadcastTx']);
+    Route::post('/api/broadcast', [App\Http\Controllers\Wallet\ApiController::class, 'broadcastTx'])->middleware('throttle:wallet-broadcast');
 });
 
 //

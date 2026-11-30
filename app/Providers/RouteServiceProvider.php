@@ -83,6 +83,13 @@ class RouteServiceProvider extends ServiceProvider
             Limit::perMinute(3)->by('minute:'.(optional($request->user())->id ?: $request->ip())),
             Limit::perDay(20)->by('day:'.(optional($request->user())->id ?: $request->ip())),
         ]);
+        // Wallet calls that make the node scan its UTXO set or relay a
+        // transaction. The wallet page asks for each discovered address's
+        // history at once, hence the higher history limit.
+        $byUser = fn (Request $request) => 'user:'.(optional($request->user())->id ?: $request->ip());
+        RateLimiter::for('wallet-history', fn (Request $request) => Limit::perMinute(120)->by($byUser($request)));
+        RateLimiter::for('wallet-utxos', fn (Request $request) => Limit::perMinute(20)->by($byUser($request)));
+        RateLimiter::for('wallet-broadcast', fn (Request $request) => Limit::perMinute(10)->by($byUser($request)));
         // Website uploads (pictures, videos, logbook entries, JSON records):
         // each one writes a file and pins it to IPFS.
         RateLimiter::for('web-uploads', fn (Request $request) => [

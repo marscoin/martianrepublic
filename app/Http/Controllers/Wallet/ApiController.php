@@ -708,6 +708,14 @@ class ApiController extends Controller
         return response()->json(['error' => 'Price unavailable'], 500);
     }
 
+    /** The most sender addresses one UTXO request may name. */
+    private const MAX_UTXO_ADDRESSES = 100;
+
+    /**
+     * UTXO selection for a send: the outputs of the user's addresses that
+     * cover the amount. Scans the UTXO set on the node, so it is limited
+     * (see RouteServiceProvider) and takes only well-formed addresses.
+     */
     public function marsUtxoMulti(Request $request)
     {
         $receiver = $request->input('receiver_address');
@@ -715,36 +723,55 @@ class ApiController extends Controller
         $addresses = $request->input('addresses', []);
         $xpub = $request->input('xpub');
 
-        if (! $receiver || ! $amount) {
-            return response()->json(['error' => 'Missing receiver_address or amount'], 400);
+        if (! is_string($receiver) || ! AppHelper::isValidMarscoinAddress($receiver)) {
+            return response()->json(['error' => 'Missing or invalid receiver_address'], 400);
+        }
+        if (! is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 1e10) {
+            return response()->json(['error' => 'Missing or invalid amount'], 400);
+        }
+        if (! is_array($addresses) || count($addresses) > self::MAX_UTXO_ADDRESSES) {
+            return response()->json(['error' => 'At most '.self::MAX_UTXO_ADDRESSES.' sender addresses'], 400);
+        }
+        $addresses = array_values(array_unique($addresses, SORT_REGULAR));
+        foreach ($addresses as $address) {
+            if (! is_string($address) || ! AppHelper::isValidMarscoinAddress($address)) {
+                return response()->json(['error' => 'Invalid sender address'], 400);
+            }
+        }
+        if ($xpub !== null && (! is_string($xpub) || ! preg_match('/^[1-9A-HJ-NP-Za-km-z]{100,120}$/', $xpub))) {
+            return response()->json(['error' => 'Invalid xpub'], 400);
         }
 
         try {
             // Direct RPC — pass all discovered addresses for multi-UTXO selection
             if (! empty($addresses)) {
-                $rpc = new \App\Services\BlockchainRpc;
-                $result = $rpc->getUtxosForTx($addresses, (float) $amount, $receiver);
+                $result = app(\App\Services\BlockchainRpc::class)->getUtxosForTx($addresses, (float) $amount, $receiver);
+
                 return response()->json($result);
             }
 
             // Fallback: Pebas with xpub
             if ($xpub) {
-                $response = Http::timeout(15)->get(config('blockchain.pebas.url') . '/api/mars/utxo-multi?xpub=' . urlencode($xpub) . '&receiver_address=' . urlencode($receiver) . '&amount=' . urlencode($amount));
+                $response = Http::timeout(15)->get(config('blockchain.pebas.url').'/api/mars/utxo-multi', [
+                    'xpub' => $xpub, 'receiver_address' => $receiver, 'amount' => (string) $amount,
+                ]);
                 if ($response->successful()) {
                     return response($response->body())->header('Content-Type', 'application/json');
                 }
             }
 
             return response()->json(['error' => 'No sender address or xpub'], 400);
-        } catch (\Exception $e) {
-            return response()->json(['error' => 'UTXO selection failed: ' . $e->getMessage()], 500);
+        } catch (\Throwable $e) {
+            Log::warning('UTXO selection failed', ['user' => Auth::id(), 'error' => $e->getMessage()]);
+
+            return response()->json(['error' => 'UTXO selection failed. Please try again.'], 500);
         }
     }
 
     public function marsTxHistory(Request $request)
     {
         $address = $request->input('address');
-        if (! $address || ! AppHelper::isValidMarscoinAddress($address)) {
+        if (! is_string($address) || ! AppHelper::isValidMarscoinAddress($address)) {
             return response()->json(['error' => 'Invalid address'], 400);
         }
 
@@ -806,8 +833,10 @@ class ApiController extends Controller
                 'txs' => $transactions,
                 'source' => 'marscoind',
             ]);
-        } catch (\Exception $e) {
-            return response()->json(['error' => 'Transaction history unavailable: '.$e->getMessage()], 500);
+        } catch (\Throwable $e) {
+            Log::warning('Transaction history failed', ['user' => Auth::id(), 'error' => $e->getMessage()]);
+
+            return response()->json(['error' => 'Transaction history unavailable'], 500);
         }
     }
 
@@ -1034,22 +1063,48 @@ class ApiController extends Controller
 
     /**
      * Broadcast a signed raw transaction via local marscoind.
-     * No Pebas/Electrum dependency.
+     * No Pebas/Electrum dependency. The node's reason for refusing a
+     * transaction (one line) goes back to the page, which explains mempool
+     * conflicts; anything else is logged, not returned.
      */
     public function broadcastTx(Request $request)
     {
         $rawTx = $request->input('rawtx');
-        if (! $rawTx) {
-            return response()->json(['error' => 'rawtx required'], 400);
+        if (! is_string($rawTx) || $rawTx === '' || strlen($rawTx) > 200000 || strlen($rawTx) % 2 !== 0 || ! ctype_xdigit($rawTx)) {
+            return response()->json(['error' => 'rawtx must be a signed transaction in hex'], 400);
         }
 
-        $rpc = new \App\Services\BlockchainRpc;
-        $result = $rpc->broadcast($rawTx);
+        try {
+            $result = app(\App\Services\BlockchainRpc::class)->broadcast($rawTx);
+        } catch (\Throwable $e) {
+            Log::warning('Broadcast failed', ['user' => Auth::id(), 'error' => $e->getMessage()]);
+
+            return response()->json(['error' => 'Broadcast failed'], 500);
+        }
 
         if (! empty($result['txid'])) {
             return response()->json(['txid' => $result['txid']]);
         }
 
-        return response()->json(['error' => $result['error'] ?? 'Broadcast failed'], 500);
+        return response()->json(['error' => $this->nodeRejection((string) ($result['error'] ?? ''))], 500);
+    }
+
+    /**
+     * The node's reason for refusing a transaction ("txn-mempool-conflict",
+     * "min relay fee not met, ..."), without the CLI's "error code" lines.
+     * Anything that looks like a connection or configuration problem, which
+     * could name paths or hosts, becomes a plain "Broadcast failed".
+     */
+    private function nodeRejection(string $error): string
+    {
+        $lines = array_filter(array_map('trim', preg_split('/\R/', $error) ?: []),
+            fn ($line) => $line !== '' && ! preg_match('/^error (code: -?\d+|message:)$/i', $line));
+        $reason = implode(' ', $lines);
+        if ($reason === '' || strlen($reason) > 200 || ! preg_match('/^[\x20-\x7E]+$/', $reason)
+            || preg_match('#[/\\\\@]|rpc|credential|could not connect|datadir|\.conf|password|cookie#i', $reason)) {
+            return 'Broadcast failed';
+        }
+
+        return $reason;
     }
 }
