@@ -131,3 +131,14 @@ SELECT liveness_link, GROUP_CONCAT(userid) FROM citizen WHERE liveness_link LIKE
 5. **Check:** `systemctl status blockanalyzer.service`, `journalctl -u blockanalyzer -n 50`, and `/var/log/blockanalyzer/track_marscoin.log`: it should log `Starting...`, then process or wait for blocks. If it cannot reach the node or the database, put the old unit back and restart.
 
 The old log stays in `scripts/track_marscoin.log*`.
+
+## Addresses listed for more than one account
+
+An address that `civic_wallet`, `citizen` or `hd_wallet` lists for more than one account acts for nobody: the tracker logs a warning and credits nothing to it (before, the lookup took whichever row came first). The review found two such `hd_wallet` addresses. To list them:
+
+```sql
+SELECT public_addr, GROUP_CONCAT(DISTINCT user_id) FROM hd_wallet GROUP BY public_addr HAVING COUNT(DISTINCT user_id) > 1;
+SELECT public_address, GROUP_CONCAT(DISTINCT userid) FROM citizen WHERE public_address <> '' GROUP BY public_address HAVING COUNT(DISTINCT userid) > 1;
+```
+
+Once the owner has decided which account each belongs to and the other rows are removed, a unique index on `hd_wallet.public_addr` keeps it that way (not added yet: it would fail while duplicates exist).

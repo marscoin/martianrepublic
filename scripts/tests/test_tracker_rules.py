@@ -287,6 +287,27 @@ class RetiredAddresses(TrackerTestCase):
         self.assertEqual(self.feed('SP'), [])
         self.assertIn('retired address ' + A('aliceold'), ' '.join(logs.output))
 
+    def test_an_address_listed_for_two_accounts_acts_for_neither(self):
+        # Review L7: two web-wallet addresses belong to more than one account,
+        # and the lookup took whichever row came first.
+        self.db.conn.executescript('DROP TABLE hd_wallet; CREATE TABLE hd_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT);')
+        alice = self.user(A('alice'), hd=[A('shared')])
+        self.user(A('bob'), hd=[A('shared')])
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.assertIsNone(tracker.find_user_by_address(self.db, A('shared')))
+        self.assertIn('more than one account', ' '.join(logs.output))
+        self.assertEqual(tracker.find_user_by_address(self.db, A('alice')), alice)
+
+    def test_an_endorsement_of_an_address_two_accounts_share_counts_for_neither(self):
+        self.db.conn.executescript('DROP TABLE hd_wallet; CREATE TABLE hd_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT);')
+        alice = self.user(A('alice'), hd=[A('shared')])
+        bob = self.user(A('bob'), hd=[A('shared')])
+        (first, _), = self.citizens(1)
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.endorse(first, A('shared'))
+        self.assertIn('no account uses the endorsed address', ' '.join(logs.output))
+        self.assertEqual((self.profile(alice)['endorse_cnt'], self.profile(bob)['endorse_cnt']), (0, 0))
+
     def test_records_from_a_current_address_still_count(self):
         alice = self.user(A('alice'))
         self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}

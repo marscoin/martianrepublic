@@ -374,39 +374,27 @@ def get_user_by_address(cur, address):
 
 def find_user_by_address(cur, address):
     """
-    Fetches the user ID associated with a given public address from multiple tables.
-    Does not check whether the address is retired; use get_user_by_address.
+    The user ID the registry knows a public address for, or None. Does not
+    check whether the address is retired; use get_user_by_address.
 
-    Args:
-    cur: Database cursor to execute the query.
-    address: The public blockchain address of the user.
-
-    Returns:
-    The user ID associated with the address or None if not found.
+    The civic wallet comes first: its address is unique and is not taken
+    from the browser. The website once let anyone write the address on
+    their own citizen record, so that one must not override a civic owner.
+    An address that one of the tables lists for more than one account acts
+    for nobody: picking one of them would be a guess.
     """
-    # Define the queries for each table
-    # The civic wallet comes first: its address is unique and is not taken
-    # from the browser. The website once let anyone write the address on
-    # their own citizen record, so that one must not override a civic owner.
-    queries = {
-        'civic_wallet': "SELECT user_id FROM civic_wallet WHERE public_addr = %s LIMIT 1",
-        'citizen': "SELECT userid FROM citizen WHERE public_address = %s LIMIT 1",
-        'hd_wallet': "SELECT user_id FROM hd_wallet WHERE public_addr = %s LIMIT 1"
-    }
-
-    # Iterate over the queries dictionary and try to find the user_id
-    for table, query in queries.items():
-        try:
-            cur.execute(query, (address,))
-            result = cur.fetchone()
-            if result:
-                return result['userid'] if 'userid' in result else result['user_id']
-        except Exception as e:
-            logger.error(f"Error getting user by address {address} from table {table}: {e}")
-            # Optionally, you could decide to continue to the next query or return None / raise an error
-            # For now, we'll just log the error and continue with the next table
-
-    # If the user_id was not found in any of the tables
+    for table, query in (
+        ('civic_wallet', "SELECT DISTINCT user_id AS owner FROM civic_wallet WHERE public_addr = %s LIMIT 2"),
+        ('citizen', "SELECT DISTINCT userid AS owner FROM citizen WHERE public_address = %s LIMIT 2"),
+        ('hd_wallet', "SELECT DISTINCT user_id AS owner FROM hd_wallet WHERE public_addr = %s LIMIT 2"),
+    ):
+        cur.execute(query, (address,))
+        owners = [row['owner'] for row in cur.fetchall() if row['owner'] is not None]
+        if len(owners) > 1:
+            logger.warning(f"Address {address} is listed in {table} for more than one account ({', '.join(map(str, owners))}); it acts for nobody")
+            return None
+        if owners:
+            return owners[0]
     return None
 
 
