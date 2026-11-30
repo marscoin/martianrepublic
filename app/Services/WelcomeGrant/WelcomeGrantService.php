@@ -9,6 +9,7 @@ use App\Models\Profile;
 use App\Models\User;
 use App\Models\WelcomeGrant;
 use App\Models\WelcomeGrantNonce;
+use App\Support\NetworkPrefix;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -249,6 +250,12 @@ class WelcomeGrantService
         if ((clone $today)->count() >= (int) config('welcome_grant.daily_cap', 50)) {
             return 'All welcome grants for today have been given. Please try again tomorrow.';
         }
+        // A burst cap across everyone, so a run of sign-ups cannot take the
+        // whole day's grants in minutes.
+        $lastHour = WelcomeGrant::where('attempted_at', '>=', now()->subHour())->where('status', '!=', 'failed')->count();
+        if ($lastHour >= (int) config('welcome_grant.hourly_cap', 10)) {
+            return 'Many welcome grants were given in the last hour. Please try again a little later.';
+        }
         if ($ipHash === null || (clone $today)->where('ip_hash', $ipHash)->count() >= (int) config('welcome_grant.per_ip_daily_cap', 3)) {
             return 'Too many welcome grants were requested from this network today. Please try again tomorrow.';
         }
@@ -265,7 +272,8 @@ class WelcomeGrantService
 
     private function ipHash(?string $ip): ?string
     {
-        // Only needed to count per network; the address itself is not kept.
-        return $ip ? hash_hmac('sha256', $ip, (string) config('app.key')) : null;
+        // Counted per network (IPv4 /24, IPv6 /48), not per address: a block
+        // of addresses counts once. Only a keyed hash of the network is kept.
+        return $ip ? hash_hmac('sha256', NetworkPrefix::of($ip), (string) config('app.key')) : null;
     }
 }

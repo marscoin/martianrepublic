@@ -70,8 +70,12 @@ All three always answer 200 with one of these shapes (401 without a token,
   unique key on `user_id` and another on `address`. The row is written
   before the payment is requested, so two simultaneous claims cannot both
   pay.
-- Limits: 50 grants a day in total, 3 a day per client IP address, 1 MARS
-  at most per grant whatever the configuration says.
+- Limits: 50 grants a day in total, at most 10 in any hour, 3 a day per
+  client network (an IPv4 /24 or IPv6 /48, so a block of addresses counts
+  once), 1 MARS at most per grant whatever the configuration says.
+- New accounts made by a wallet sign-in (the app's token, or the QR code)
+  are limited to 3 a day per network (`SIGNUP_WALLET_ACCOUNTS_PER_NETWORK_PER_DAY`,
+  config/signup.php).
 - If the feature is off, a limit is reached, or the grant wallet is short or
   unreachable, the answer is `unavailable` with a reason.
 
@@ -100,11 +104,12 @@ All three always answer 200 with one of these shapes (401 without a token,
    WELCOME_GRANT_WALLET=
    WELCOME_GRANT_AMOUNT_ZUBRINS=
    WELCOME_GRANT_DAILY_CAP=
+   WELCOME_GRANT_HOURLY_CAP=
    WELCOME_GRANT_PER_IP_DAILY_CAP=
    ```
 
    `WELCOME_GRANT_ENABLED=true` and `WELCOME_GRANT_WALLET=welcome-grant`
-   are required. The other three are optional (defaults 1000000, 50, 3).
+   are required. The other four are optional (defaults 1000000, 50, 10, 3).
    Then `php artisan config:clear` (or `config:cache` if the site caches
    its configuration).
 5. Check: `marscoin-cli -datadir=<data dir> -rpcwallet=welcome-grant getbalance`
@@ -115,11 +120,11 @@ The server stores no key and no password for this. It runs the same
 the site, with `-rpcwallet=<WELCOME_GRANT_WALLET>`, and calls only
 `getbalance` and `sendtoaddress`.
 
-The per-IP limit uses the client address Laravel sees. If the site sits
-behind a proxy that is not listed in `App\Http\Middleware\TrustProxies`,
-every request appears to come from the proxy, and the per-IP limit then
-acts as a second global limit of 3 a day. Raise
-`WELCOME_GRANT_PER_IP_DAILY_CAP` or configure the trusted proxy.
+The per-network limit uses the client address Laravel sees, which
+`App\Http\Middleware\TrustProxies` takes from Cloudflare's
+X-Forwarded-For. If the site moves behind another proxy, list it there, or
+every request appears to come from the proxy and the per-network limit
+acts as a second global limit.
 
 ## Kill switch
 
@@ -155,8 +160,9 @@ What an attacker can gain: the grant amount, once per account and address,
 for each identity they register with a name, a photo and a video. Keys are
 free to make, so one person can register several identities; the uploads
 are not checked for being a real, distinct person at this stage. The loss is
-bounded three ways: per day by the global cap (50 x 0.01 = 0.5 MARS by
-default), per network by the per-IP cap, and in total by the balance of the
+bounded three ways: per day and per hour by the global caps (50 x 0.01 =
+0.5 MARS a day by default), per network by the per-network cap, and in
+total by the balance of the
 dedicated wallet. A grant that is paid can be spent on anything; it is not
 tied to publishing the application.
 

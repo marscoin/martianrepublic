@@ -333,6 +333,42 @@ test('the per-IP daily cap stops further grants from one network', function () {
     expect($challenge['status'])->toBe('available');
 });
 
+test('the per-network cap counts a whole /24 as one network', function () {
+    config(['welcome_grant.per_ip_daily_cap' => 2]);
+    $claimFrom = function (string $ip) {
+        $who = grantNewcomer();
+        $challenge = $this->actingAs($who['user'], 'sanctum')->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/grant/challenge')->assertOk()->json();
+        if ($challenge['status'] !== 'available') {
+            return $challenge['status'];
+        }
+
+        return $this->actingAs($who['user'], 'sanctum')->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/grant/claim', [
+            'address' => $who['address'], 'nonce' => $challenge['nonce'], 'signature' => $who['key']->signMessage($challenge['message'], true),
+        ])->json('status');
+    };
+
+    expect($claimFrom('198.51.100.10'))->toBe('sent');
+    expect($claimFrom('198.51.100.11'))->toBe('sent');
+    expect($claimFrom('198.51.100.250'))->toBe('unavailable');
+    expect($claimFrom('198.51.101.10'))->toBe('sent');
+    expect($this->sender->sent)->toHaveCount(3);
+});
+
+test('at most ten grants in any hour, whatever the network', function () {
+    config(['welcome_grant.per_ip_daily_cap' => 100, 'welcome_grant.hourly_cap' => 10]);
+    for ($i = 0; $i < 10; $i++) {
+        $who = grantNewcomer();
+        expect(grantClaim($this, $who)['status'])->toBe('sent');
+    }
+
+    $late = grantNewcomer();
+    expect(grantChallenge($this, $late['user'])['status'])->toBe('unavailable');
+    expect(grantChallenge($this, $late['user'])['reason'])->toContain('last hour');
+
+    $this->travel(61)->minutes();
+    expect(grantClaim($this, $late)['status'])->toBe('sent');
+});
+
 test('no grant when the grant wallet is short or unreachable', function (?int $balance) {
     $who = grantNewcomer();
     $challenge = grantChallenge($this, $who['user']);

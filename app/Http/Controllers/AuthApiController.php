@@ -11,6 +11,7 @@ use App\Models\MSession;
 use App\Models\Profile;
 use App\Models\RetiredAddress;
 use App\Models\User;
+use App\Services\NewAccountLimit;
 use App\Services\TwoFactorSession;
 use App\Services\WalletKeyProof;
 use Illuminate\Http\Request;
@@ -168,6 +169,9 @@ class AuthApiController extends Controller
             if (CivicMoveRequest::awaitedAddress($address)) {
                 return redirect('/login')->withErrors('This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.');
             }
+            if ($this->wouldCreateAccount($address) && ! NewAccountLimit::take($request->ip())) {
+                return redirect('/login')->withErrors(NewAccountLimit::MESSAGE);
+            }
             $user = $this->accountForNewAddress($address);
         }
 
@@ -252,6 +256,9 @@ class AuthApiController extends Controller
                 if (CivicMoveRequest::awaitedAddress($publicAddress)) {
                     return response()->json(['error' => 'This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.'], 403);
                 }
+                if ($this->wouldCreateAccount($publicAddress) && ! NewAccountLimit::take($request->ip())) {
+                    return response()->json(['error' => NewAccountLimit::MESSAGE], 429);
+                }
                 $user = $this->accountForNewAddress($publicAddress);
             }
             if (! $user) {
@@ -268,6 +275,12 @@ class AuthApiController extends Controller
         } else {
             return response()->json(['message' => 'couldnt verify message'], 406);
         }
+    }
+
+    /** Whether accountForNewAddress would create a new user. */
+    private function wouldCreateAccount(string $publicAddress): bool
+    {
+        return ! User::where('email', $publicAddress.'@martianrepublic.org')->exists();
     }
 
     /**

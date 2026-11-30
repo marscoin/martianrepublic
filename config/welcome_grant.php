@@ -21,8 +21,12 @@ return [
     // Grants across all users per calendar day (server time zone).
     'daily_cap' => (int) env('WELCOME_GRANT_DAILY_CAP', 50),
 
-    // Grants per client IP address per calendar day.
+    // Grants per client network (IPv4 /24, IPv6 /48) per calendar day. The
+    // name says IP for compatibility with existing .env files.
     'per_ip_daily_cap' => (int) env('WELCOME_GRANT_PER_IP_DAILY_CAP', 3),
+
+    // Grants across all users in any 60 minutes.
+    'hourly_cap' => (int) env('WELCOME_GRANT_HOURLY_CAP', 10),
 
     // Name of the dedicated wallet inside the Marscoin node. Never the
     // node's default wallet: this wallet's balance is the most that can
