@@ -1,0 +1,33 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Services\CivicMove\CivicMoveService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/**
+ * Civic identity move requests from the app. See CivicMoveService.
+ */
+class CivicMoveApiController extends Controller
+{
+    public function __construct(private CivicMoveService $moves) {}
+
+    public function store(Request $request): JsonResponse
+    {
+        [$status, $body] = $this->moves->request($request->user(), $request->all(), $request->ip(), $request->userAgent());
+
+        return response()->json($body, $status)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function status(string $ref): JsonResponse
+    {
+        $answer = $this->moves->status($ref);
+        if (! $answer) {
+            return response()->json(['error' => 'There is no such move request.'], 404);
+        }
+
+        return response()->json($answer)->header('Cache-Control', 'no-store');
+    }
+}

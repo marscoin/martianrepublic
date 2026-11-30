@@ -3,6 +3,7 @@
 use App\Http\Controllers\AiHelperController;
 use App\Http\Controllers\AuthApiController;
 use App\Http\Controllers\Citizen\IdentityController;
+use App\Http\Controllers\CivicMoveController;
 use App\Http\Controllers\Congress\CongressController;
 use App\Http\Controllers\ContactFormController;
 use App\Http\Controllers\ForumController;
@@ -106,6 +107,16 @@ Route::get('/citizen/printout', [IdentityController::class, 'printout']);
 Route::get('/citizen/printout2', [IdentityController::class, 'printout2']);
 Route::get('/citizen/printout3', [IdentityController::class, 'printout3']);
 Route::get('/citizen/id/{address?}', [IdentityController::class, 'showId']);
+
+//
+// Civic identity move: the link mailed to the account. No sign-in, the token
+// is the secret. Opening the page changes nothing; only the form posts do.
+// ==================================================================================
+Route::middleware('throttle:civic-move-web')->group(function () {
+    Route::get('/civic/move/{token}', [CivicMoveController::class, 'show'])->where('token', '[0-9a-f]{64}')->name('civic.move.show');
+    Route::post('/civic/move/{token}/confirm', [CivicMoveController::class, 'confirm'])->where('token', '[0-9a-f]{64}')->name('civic.move.confirm');
+    Route::post('/civic/move/{token}/cancel', [CivicMoveController::class, 'cancel'])->where('token', '[0-9a-f]{64}')->name('civic.move.cancel');
+});
 
 //
 // Inventory Routes

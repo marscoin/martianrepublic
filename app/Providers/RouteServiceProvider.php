@@ -61,5 +61,15 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip());
         });
+
+        // Civic identity moves: each request mails the account, so few per hour.
+        RateLimiter::for('civic-move', function (Request $request) {
+            return Limit::perHour(5)->by('user:'.(optional($request->user())->id ?: $request->ip()))
+                ->response(fn (Request $request, array $headers) => response()->json(
+                    ['error' => 'Too many move requests. Please wait an hour and try again.'], 429, $headers
+                ));
+        });
+        RateLimiter::for('civic-move-status', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('civic-move-web', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
     }
 }

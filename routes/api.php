@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CivicMoveApiController;
 use App\Http\Controllers\Api\CongressApiController;
 use App\Http\Controllers\Api\OrganizationApiController;
 use App\Http\Controllers\Api\WelcomeGrantApiController;
@@ -57,6 +58,11 @@ Route::middleware(['auth:sanctum', 'throttle:10,1'])->group(function () {
     Route::post('/grant/claim', [WelcomeGrantApiController::class, 'claim'])->name('api_grant_claim');
 });
 Route::get('/grant/status', [WelcomeGrantApiController::class, 'status'])->middleware(['auth:sanctum'])->name('api_grant_status');
+
+// Moving a civic identity to a new address made in the app. It takes effect
+// only once confirmed from the link mailed to the account (web routes).
+Route::post('/civic/move', [CivicMoveApiController::class, 'store'])->middleware(['auth:sanctum', 'throttle:civic-move'])->name('api_civic_move');
+Route::get('/civic/move/{ref}', [CivicMoveApiController::class, 'status'])->middleware('throttle:civic-move-status')->name('api_civic_move_status');
 
 // Congress / Governance API (mobile)
 Route::get('/congress/proposals', [CongressApiController::class, 'index'])->name('api_congress_proposals');
