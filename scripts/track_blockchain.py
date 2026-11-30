@@ -124,15 +124,6 @@ def db_connect(attempts=3, delay=5):
     return None, None
 
 
-def execute_query(cursor, query, params=None, commit=False):
-    try:
-        cursor.execute(query, params or ())
-        if commit:
-            cursor.connection.commit()
-    except MySQLdb.Error as e:
-        logger.error("Query execution error: %s", e)
-        cursor.connection.rollback()
-
 class ChainReadError(Exception):
     """
     The node could not be asked, or did not answer. The block being read is
@@ -322,15 +313,15 @@ def record_tracker_state(cur, block):
 
 def record_block_processed(cur, db, block):
     """
-    Records that a block has been processed. Only ever called once every
-    record of the block was read: a failure here leaves the block to be
-    processed again.
+    Records that a block has been processed and commits the block: its
+    records, its feed_log row and tracker_state are written together, or
+    (on any failure) none of them and the block is processed again.
     """
     try:
         insert_query = """
         INSERT INTO feed_log (block, hash, mined, processed_at)
         VALUES (%s, %s, %s, NOW())
-        ON DUPLICATE KEY UPDATE processed_at=NOW();
+        ON DUPLICATE KEY UPDATE hash = VALUES(hash), mined = VALUES(mined), processed_at = NOW();
         """
         cur.execute(insert_query, (block.height, block.hash, block.mined))
         record_tracker_state(cur, block)
@@ -419,7 +410,6 @@ def mark_application_submitted(cur, db, userid):
     Marks in the user's profile that an application has been submitted.
     """
     cur.execute("UPDATE profile SET has_application = 1 WHERE userid = %s", (userid,))
-    db.commit() 
 
 
 def mark_application_processed(cur, db, userid):
@@ -427,7 +417,6 @@ def mark_application_processed(cur, db, userid):
     Marks in the user's profile that an application has been completed.
     """
     cur.execute("UPDATE profile SET  general_public = 1, has_application = 0 WHERE userid = %s", (userid,))
-    db.commit() 
 
 
 # IPFS handling
@@ -486,6 +475,7 @@ class FetchBudget:
 
 _fetch_budget = None  # the budget in force; None outside block and queue processing
 _failed_cids = {}  # cid -> (until, invalid): content-addressed, so invalid is for good
+_documents = {}  # documents read for the block being processed (prefetch_documents)
 
 
 class fetch_budget:
@@ -510,6 +500,7 @@ def reset_ipfs_state():
     global _fetch_budget
     _fetch_budget = None
     _failed_cids.clear()
+    _documents.clear()
 
 
 def remember_failed_cid(cid, invalid):
@@ -575,6 +566,8 @@ def ipfs_document(cid, move=False):
     request, which comes from an address no account knows yet and so has a
     smaller share of the budget.
     """
+    if cid in _documents:
+        return _documents[cid]
     failed = _failed_cids.get(cid)
     if failed and failed[0] > time.monotonic():
         if failed[1]:
@@ -595,6 +588,8 @@ def ipfs_document(cid, move=False):
             _fetch_budget.took(time.monotonic() - started)
     if document is None:
         remember_failed_cid(cid, invalid=True)
+    else:
+        _documents[cid] = document
     return document
 
 
@@ -608,41 +603,32 @@ def update_or_insert_applicant(cur, db, addr, application_data, userid):
     separate step: a citizen-approved MV_ record (see the civic moves below).
     """
     # Check if the user already exists in the citizen table
-    try:
-        cur.execute("SELECT id FROM citizen WHERE userid = %s", (userid,))
-        result = cur.fetchone()
+    cur.execute("SELECT id FROM citizen WHERE userid = %s", (userid,))
+    result = cur.fetchone()
 
-        app_data = application_data.get('data', {})
-        logger.info("Json fetched: " + str(app_data))
-        # Then access the individual data points within this nested dictionary
-        firstname = app_data.get('firstName', 'DefaultFirstName')
-        lastname = app_data.get('lastName', 'DefaultLastName')
-        displayname = app_data.get('displayName', '')  # Corrected key
-        shortbio = app_data.get('bio', '')  # Corrected key
-        avatar_link = app_data.get('photo', '')  # Corrected key
-        liveness_link = app_data.get('video', '')
-        public_address = addr  # Assuming addr is defined and available in the scope
-        logger.info("nick: " + str(displayname))
-        logger.info("avatar: " + str(avatar_link))
-        if not avatar_link:
-            logger.info("No avatar link found. Can't be. Not overwriting with empty data. Skipping.")
-            return None
-        if result:
-            # Update existing entry; its address is kept (filled in only when empty)
-            cur.execute("""UPDATE citizen SET firstname = %s, lastname = %s, displayname = %s, shortbio = %s, avatar_link = %s, liveness_link = %s, public_address = COALESCE(NULLIF(public_address, ''), %s), updated_at = NOW() WHERE userid = %s""",
-                        (firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, userid))
-        else:
-            # Insert new entry
-            cur.execute("""INSERT INTO citizen (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())""",
-                        (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address))
-        
-        mark_application_submitted(cur, db, userid)
-    except Exception as e:
-        logger.error(f"Error retrieving author name for user ID {userid}: {e}")
-        return None  
-    
+    app_data = application_data.get('data', {})
+    # Then access the individual data points within this nested dictionary
+    firstname = app_data.get('firstName', 'DefaultFirstName')
+    lastname = app_data.get('lastName', 'DefaultLastName')
+    displayname = app_data.get('displayName', '')  # Corrected key
+    shortbio = app_data.get('bio', '')  # Corrected key
+    avatar_link = app_data.get('photo', '')  # Corrected key
+    liveness_link = app_data.get('video', '')
+    public_address = addr  # Assuming addr is defined and available in the scope
+    if not avatar_link:
+        logger.info("No avatar link found. Can't be. Not overwriting with empty data. Skipping.")
+        return None
+    if result:
+        # Update existing entry; its address is kept (filled in only when empty)
+        cur.execute("""UPDATE citizen SET firstname = %s, lastname = %s, displayname = %s, shortbio = %s, avatar_link = %s, liveness_link = %s, public_address = COALESCE(NULLIF(public_address, ''), %s), updated_at = NOW() WHERE userid = %s""",
+                    (firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, userid))
+    else:
+        # Insert new entry
+        cur.execute("""INSERT INTO citizen (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())""",
+                    (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address))
+
+    mark_application_submitted(cur, db, userid)
     logger.info("Application cached successfully")
-    db.commit()
 
 def get_author_name_by_user_id(cur, user_id):
     """
@@ -776,36 +762,30 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
         logger.warning(f"Vote {txid} not counted: {reason}")
         return
 
-    try:
-        # Credit this issuance's citizens to the proposal the first time one of
-        # its ballots is used; the unique keys keep a citizen credited once.
-        credited, issuances = credited_citizens(cur, proposal_id)
-        if ballot['ballot_txid'] not in issuances:
-            address_of = dict(zip(ballot['citizens'], ballot['addresses']))
-            for userid in vote_validation.issuance_allowance(ballot['citizens'], credited):
-                cur.execute(
-                    "INSERT IGNORE INTO ballot_credits (proposal_id, join_txid, address, user_id, created_at) VALUES (%s, %s, %s, %s, NOW())",
-                    (proposal_id, ballot['ballot_txid'], address_of[userid], userid),
-                )
-        cur.execute("SELECT COUNT(*) AS n FROM ballot_credits WHERE proposal_id = %s AND join_txid = %s", (proposal_id, ballot['ballot_txid']))
-        allowance = cur.fetchone()['n']
-        cur.execute("SELECT COUNT(*) AS n FROM votes WHERE proposal_id = %s AND ballot_txid = %s", (proposal_id, ballot['ballot_txid']))
-        counted = cur.fetchone()['n']
-        if counted >= allowance:
-            db.commit()
-            logger.warning(f"Vote {txid} not counted: every citizen in its ballot issuance is already counted on proposal {proposal_id}")
-            return
+    # Credit this issuance's citizens to the proposal the first time one of
+    # its ballots is used; the unique keys keep a citizen credited once.
+    credited, issuances = credited_citizens(cur, proposal_id)
+    if ballot['ballot_txid'] not in issuances:
+        address_of = dict(zip(ballot['citizens'], ballot['addresses']))
+        for userid in vote_validation.issuance_allowance(ballot['citizens'], credited):
+            cur.execute(
+                "INSERT IGNORE INTO ballot_credits (proposal_id, join_txid, address, user_id, created_at) VALUES (%s, %s, %s, %s, NOW())",
+                (proposal_id, ballot['ballot_txid'], address_of[userid], userid),
+            )
+    cur.execute("SELECT COUNT(*) AS n FROM ballot_credits WHERE proposal_id = %s AND join_txid = %s", (proposal_id, ballot['ballot_txid']))
+    allowance = cur.fetchone()['n']
+    cur.execute("SELECT COUNT(*) AS n FROM votes WHERE proposal_id = %s AND ballot_txid = %s", (proposal_id, ballot['ballot_txid']))
+    counted = cur.fetchone()['n']
+    if counted >= allowance:
+        logger.warning(f"Vote {txid} not counted: every citizen in its ballot issuance is already counted on proposal {proposal_id}")
+        return
 
-        cur.execute(
-            "INSERT INTO votes (vote, proposal_id, txid, mined, block, ballot_txid, ballot_vout, created_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())",
-            (vote, proposal_id, txid, mined, height, ballot['ballot_txid'], ballot['ballot_vout']),
-        )
-        db.commit()
-        logger.info(f"Counted vote {txid} on proposal {proposal_id}")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Failed to count vote {txid}: {e}")
+    cur.execute(
+        "INSERT INTO votes (vote, proposal_id, txid, mined, block, ballot_txid, ballot_vout, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())",
+        (vote, proposal_id, txid, mined, height, ballot['ballot_txid'], ballot['ballot_vout']),
+    )
+    logger.info(f"Counted vote {txid} on proposal {proposal_id}")
 
 
 def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockdate):
@@ -831,13 +811,8 @@ def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockd
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
     """
-    try:
-        cur.execute(insert_query, (addr, userid, head, post_message, embedded_link, txid, block, blockdate))
-        db.commit()
-        logger.info("Successfully cached signed message for txid: %s", txid)
-    except Exception as e:
-        logger.error("Failed to cache signed message for txid %s: %s", txid, e)
-        db.rollback()
+    cur.execute(insert_query, (addr, userid, head, post_message, embedded_link, txid, block, blockdate))
+    logger.info("Successfully cached signed message for txid: %s", txid)
 
 
 FEED_UPSERT = """
@@ -852,13 +827,8 @@ MAX_ENDORSEMENTS = 5
 
 
 def insert_endorsement(cur, db, addr, userid, tag, message, embedded_link, txid, height, blockdate):
-    try:
-        cur.execute(FEED_UPSERT, (addr, userid, tag, message, embedded_link, txid, height, blockdate))
-        db.commit()
-        logger.info(f"Successfully logged endorsement for txid: {txid}")
-    except Exception as e:
-        logger.error(f"Failed to log endorsement for txid {txid}: {e}")
-        db.rollback()
+    cur.execute(FEED_UPSERT, (addr, userid, tag, message, embedded_link, txid, height, blockdate))
+    logger.info(f"Successfully logged endorsement for txid: {txid}")
 
 
 def endorsements_required(cur):
@@ -950,15 +920,9 @@ def endorsement_target(cur, endorser_userid, endorser_address, endorsed_address,
 
 def grant_citizenship(cur, db, userid, endorsed_address, txid, height, blockdate, embedded_link):
     """Records citizenship (CT) for a user, sets their profile, and counts them in the population."""
-    try:
-        cur.execute(FEED_UPSERT, (endorsed_address, userid, 'CT', "Citizenship confirmed via blockchain endorsement.", embedded_link, txid, height, blockdate))
-        cur.execute("UPDATE profile SET general_public = 1, citizen = 1, has_application = 0 WHERE userid = %s", (userid,))
-        db.commit()
-        logger.info(f"Citizenship granted to user {userid} by txid: {txid}")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Failed to grant citizenship to user {userid} for txid {txid}: {e}")
-        return
+    cur.execute(FEED_UPSERT, (endorsed_address, userid, 'CT', "Citizenship confirmed via blockchain endorsement.", embedded_link, txid, height, blockdate))
+    cur.execute("UPDATE profile SET general_public = 1, citizen = 1, has_application = 0 WHERE userid = %s", (userid,))
+    logger.info(f"Citizenship granted to user {userid} by txid: {txid}")
     update_population_count(cur, db, height, 'CT')
 
 
@@ -970,7 +934,6 @@ def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height,
     endorsers = counted_endorsers(cur, target_userid)
     required = endorsements_required(cur)
     cur.execute("UPDATE profile SET endorse_cnt = %s WHERE userid = %s", (len(endorsers), target_userid))
-    db.commit()
     logger.info(f"User {target_userid} has {len(endorsers)} counted endorsement(s), {required} required")
     if is_citizen_user(cur, target_userid):
         logger.info(f"User {target_userid} is already a citizen; citizenship is not granted again")
@@ -1031,13 +994,8 @@ def update_population_count(cur, db, block, tag):
     else:
         return  # If the tag is neither GP nor CT, do nothing
 
-    try:
-        cur.execute(update_query, (block,))
-        db.commit()
-        logger.info(f"Updated population count for block {block} with tag {tag}.")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Failed to update population count for block {block} with tag {tag}: {e}")
+    cur.execute(update_query, (block,))
+    logger.info(f"Updated population count for block {block} with tag {tag}.")
 
 
 
@@ -1076,20 +1034,15 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
     """
-    try:
-        cur.execute(insert_query, (addr, userid, head, message, embedded_link, txid, height, blockdate))
-        db.commit()
-        logger.info("Successfully cached application for user: %s", userid)
-        update_or_insert_applicant(cur, db, addr, edata, userid)
+    # Processing a block again (by hand) must not count the member twice.
+    cur.execute("SELECT 1 FROM feed WHERE address = %s AND tag = %s AND txid = %s LIMIT 1", (addr, head, txid))
+    seen_before = cur.fetchone() is not None
+    cur.execute(insert_query, (addr, userid, head, message, embedded_link, txid, height, blockdate))
+    logger.info("Successfully cached application for user: %s", userid)
+    update_or_insert_applicant(cur, db, addr, edata, userid)
+    if not seen_before:
         update_population_count(cur, db, height, head)
-        mark_application_processed(cur, db, userid)
-        logger.info("User application data stored in citizen cache table...")
-    except MySQLdb.Error:
-        db.rollback()
-        raise
-    except Exception as e:
-        logger.error("Failed to cache application for txid %s: %s", txid, e)
-        db.rollback()
+    mark_application_processed(cur, db, userid)
 
 
 def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockdate):
@@ -1108,13 +1061,8 @@ def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockda
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
     """
-    try:
-        cur.execute(insert_feed_query, (addr, userid, head, "", embedded_link, txid, height, blockdate))
-        db.commit()
-        logger.info(f"Successfully cached LogBook entry for txid: {txid}")
-    except Exception as e:
-        logger.error(f"Failed to cache LogBook entry for txid {txid}: {e}")
-        db.rollback()
+    cur.execute(insert_feed_query, (addr, userid, head, "", embedded_link, txid, height, blockdate))
+    logger.info(f"Successfully cached LogBook entry for txid: {txid}")
 
     # Update the publications table if there's a matching ipfs_hash
     update_publications_query = """
@@ -1122,16 +1070,11 @@ def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockda
     SET notarized_at = %s, blockid = %s, updated_at = NOW()
     WHERE ipfs_hash = %s;
     """
-    try:
-        cur.execute(update_publications_query, (blockdate, height, body))
-        db.commit()
-        if cur.rowcount > 0:  # Check if any row was updated
-            logger.info(f"Successfully updated publications entry for IPFS hash: {body}")
-        else:
-            logger.info(f"No publications entry found to update for IPFS hash: {body}")
-    except Exception as e:
-        logger.error(f"Failed to update publications entry for IPFS hash {body}: {e}")
-        db.rollback()
+    cur.execute(update_publications_query, (blockdate, height, body))
+    if cur.rowcount > 0:  # Check if any row was updated
+        logger.info(f"Successfully updated publications entry for IPFS hash: {body}")
+    else:
+        logger.info(f"No publications entry found to update for IPFS hash: {body}")
 
 
 
@@ -1245,226 +1188,79 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
     if not is_citizen_user(cur, userid, height):
         logger.warning(f"Proposal {txid} of user {userid} skipped: the author was not a citizen at block {height}")
         return
-    try:
-        embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
-        ipfs_data = ipfs_document(body)
-        
-        if not ipfs_data or 'data' not in ipfs_data:
-            logger.error(f"IPFS data not accessible for hash: {body}. Skipping caching voting proposal.")
+    embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
+    ipfs_data = ipfs_document(body)
+    if not ipfs_data or 'data' not in ipfs_data:
+        logger.error(f"IPFS data not accessible for hash: {body}. Skipping caching voting proposal.")
+        return
+    proposal_data = ipfs_data['data']
+
+    # The website records a proposal as soon as it is published. When this
+    # tracker later sees the same transaction mined, it confirms that row
+    # instead of creating a second proposal (and a second forum thread).
+    # Only the author's own record is confirmed, and the chain decides its
+    # transaction, address and the feed entry.
+    cur.execute("SELECT id, user_id, ipfs_hash, title, description, category, tier, mined FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
+    existing = cur.fetchone()
+    if existing:
+        if existing['user_id'] != userid or str(existing['ipfs_hash'] or '').rstrip('/').split('/')[-1] != body:
+            logger.warning(f"Proposal {existing['id']} not confirmed by {txid}: it was recorded for user {existing['user_id']} "
+                           f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
             return
-        
-        proposal_data = ipfs_data['data']
+        if existing['mined'] is None:
+            confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate)
+            cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
+        logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
+        return
 
-        # The website records a proposal as soon as it is published. When this
-        # tracker later sees the same transaction mined, it confirms that row
-        # instead of creating a second proposal (and a second forum thread).
-        # Only the author's own record is confirmed, and the chain decides its
-        # transaction, address and the feed entry.
-        cur.execute("SELECT id, user_id, ipfs_hash, title, description, category, tier, mined FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
-        existing = cur.fetchone()
-        if existing:
-            if existing['user_id'] != userid or str(existing['ipfs_hash'] or '').rstrip('/').split('/')[-1] != body:
-                logger.warning(f"Proposal {existing['id']} not confirmed by {txid}: it was recorded for user {existing['user_id']} "
-                               f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
-                return
-            if existing['mined'] is None:
-                confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate)
-                cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
-            db.commit()
-            logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
-            return
+    author_name = get_author_name_by_user_id(cur, userid)
+    if not author_name:
+        logger.error(f"Author name not found for user ID {userid}.")
+        return
 
-        author_name = get_author_name_by_user_id(cur, userid) 
-        if not author_name:
-            logger.error(f"Author name not found for user ID {userid}.")
-            return
+    # The feed entry, the forum thread and the proposal are written together
+    # or not at all: the record's savepoint (process_transaction) undoes the
+    # others when one fails.
+    cur.execute(FEED_UPSERT, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
+    cur.execute(
+        "INSERT INTO forum_threads (category_id, author_id, title, proposal_id, created_at, updated_at) VALUES (2, %s, %s, NULL, NOW(), NOW())",
+        (userid, proposal_title(proposal_data) or 'Voting Proposal'),
+    )
+    forum_thread_id = cur.lastrowid
 
-        # Insert into feed table
-        insert_feed_query = """
-        INSERT INTO feed (address, userid, tag, message, embedded_link, txid, blockid, mined, updated_at, created_at) 
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
-        ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
-        """
-        try:
-            cur.execute(insert_feed_query, (addr, userid, head, proposal_title(proposal_data) or 'Voting Proposal', embedded_link, txid, height, blockdate))
-            db.commit()
-            logger.info(f"Successfully cached voting proposal for txid: {txid}")
-        except Exception as e:
-            logger.error(f"Failed to cache voting proposal for txid {txid}: {e}")
-            db.rollback()
-
-        # Attempt to create forum thread
-        try:
-            forum_thread_query = """
-            INSERT INTO forum_threads (category_id, author_id, title, proposal_id, created_at, updated_at) 
-            VALUES (2, %s, %s, NULL, NOW(), NOW());
-            """
-            cur.execute(forum_thread_query, (userid, proposal_title(proposal_data) or 'Voting Proposal'))
-            db.commit()
-            forum_thread_id = cur.lastrowid
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Failed to create forum thread for proposal: {e}")
-            return
-
-        # Attempt to insert proposal with a placeholder for discussion ID
-        try:
-            # A proposal first seen on the chain (published from the mobile
-            # app, say) gets the same lifecycle the website would give it,
-            # counted from the block that carried it.
-            tier = proposal_tier(proposal_data.get('category', ''))
-            lifecycle = proposal_lifecycle(tier, blockdate)
-            insert_proposal_query = """
-            INSERT INTO proposals (user_id, title, description, category, participation, duration, threshold, expiration, txid, public_address, ipfs_hash, created_at, updated_at, mined, author, discussion, tier, status, active, screening_ends_at, voting_ends_at, timelock_ends_at, sunset_at) 
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), %s, %s, NULL, %s, 'screening', 1, %s, %s, %s, %s);
-            """
-            cur.execute(insert_proposal_query, (
-                userid,
-                proposal_title(proposal_data),
-                proposal_description(proposal_data),
-                proposal_data.get('category', ''),
-                proposal_data.get('participation', 0),
-                proposal_data.get('duration', 0),
-                proposal_data.get('threshold', 0),
-                proposal_data.get('expiration', 0),
-                txid,
-                addr,
-                embedded_link,
-                blockdate,
-                author_name,
-                tier,
-                lifecycle['screening_ends_at'],
-                lifecycle['voting_ends_at'],
-                lifecycle['timelock_ends_at'],
-                lifecycle['sunset_at'],
-            ))
-            db.commit()
-            proposal_id = cur.lastrowid
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Failed to insert voting proposal into proposals table: {e}")
-            return
-
-        # Attempt to update forum thread with the proposal ID and proposal with the forum thread ID (discussion)
-        try:
-            cur.execute("UPDATE forum_threads SET proposal_id = %s WHERE id = %s", (proposal_id, forum_thread_id))
-            cur.execute("UPDATE proposals SET discussion = %s WHERE id = %s", (forum_thread_id, proposal_id))
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Failed to update forum thread or proposal with IDs: {e}")
-            return
-
-        logger.info(f"Successfully processed voting proposal and associated forum thread for txid: {txid}")
-
-    except IpfsUnavailable:
-        raise
-    except Exception as e:
-        logger.error(f"Unexpected error while processing voting proposal: {e}")
-        db.rollback()
-
-        
-
-def process_civic_migration(cur, db, sender_addr, new_addr, userid, txid, height, blockdate):
+    # A proposal first seen on the chain (published from the mobile
+    # app, say) gets the same lifecycle the website would give it,
+    # counted from the block that carried it.
+    tier = proposal_tier(proposal_data.get('category', ''))
+    lifecycle = proposal_lifecycle(tier, blockdate)
+    insert_proposal_query = """
+    INSERT INTO proposals (user_id, title, description, category, participation, duration, threshold, expiration, txid, public_address, ipfs_hash, created_at, updated_at, mined, author, discussion, tier, status, active, screening_ends_at, voting_ends_at, timelock_ends_at, sunset_at) 
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), %s, %s, NULL, %s, 'screening', 1, %s, %s, %s, %s);
     """
-    Process a civic wallet migration (MG_ OP_RETURN).
-    The sender signs from their OLD civic address, announcing their NEW civic address.
-    
-    This function:
-    1. Verifies the sender is the current civic address owner
-    2. Preserves the old address as an HD wallet
-    3. Updates civic_wallet and citizen records to the new address
-    4. Updates the civic_wallet_migrations table
-    """
-    logger.info(f"Processing civic migration: {sender_addr} -> {new_addr} (user {userid}, txid {txid})")
-    
-    try:
-        # Verify sender owns the current civic wallet
-        cur.execute("SELECT id, encrypted_seed FROM civic_wallet WHERE user_id = %s AND public_addr = %s", (userid, sender_addr))
-        civic = cur.fetchone()
-        if not civic:
-            logger.warning(f"Migration rejected: {sender_addr} is not the civic wallet for user {userid}")
-            return
-        
-        civic_id = civic[0]
-        old_encrypted_seed = civic[1]
-        
-        # Check for pending migration record
-        cur.execute(
-            "SELECT id FROM civic_wallet_migrations WHERE user_id = %s AND old_address = %s AND new_address = %s AND status = 'broadcast'",
-            (userid, sender_addr, new_addr)
-        )
-        migration_row = cur.fetchone()
-        
-        # Extract new encrypted seed from migration record if available
-        new_encrypted_seed = None
-        if migration_row:
-            cur.execute("SELECT old_encrypted_seed FROM civic_wallet_migrations WHERE id = %s", (migration_row[0],))
-            seed_data = cur.fetchone()
-            if seed_data and seed_data[0] and '|NEW:' in seed_data[0]:
-                new_encrypted_seed = seed_data[0].split('|NEW:')[1]
-        
-        # 1. Preserve old civic wallet as HD wallet (if not already)
-        cur.execute("SELECT id FROM hd_wallet WHERE user_id = %s AND public_addr = %s", (userid, sender_addr))
-        existing_hd = cur.fetchone()
-        if not existing_hd:
-            cur.execute(
-                "INSERT INTO hd_wallet (user_id, wallet_type, public_addr, encrypted_seed, created_at, updated_at) VALUES (%s, %s, %s, %s, NOW(), NOW())",
-                (userid, 'Migrated', sender_addr, old_encrypted_seed)
-            )
-            logger.info(f"Old civic wallet preserved as HD wallet: {sender_addr}")
-        
-        # 2. Update civic wallet to new address
-        if new_encrypted_seed:
-            cur.execute(
-                "UPDATE civic_wallet SET public_addr = %s, encrypted_seed = %s, updated_at = NOW() WHERE id = %s",
-                (new_addr, new_encrypted_seed, civic_id)
-            )
-        else:
-            cur.execute(
-                "UPDATE civic_wallet SET public_addr = %s, updated_at = NOW() WHERE id = %s",
-                (new_addr, civic_id)
-            )
-        logger.info(f"Civic wallet updated: {sender_addr} -> {new_addr}")
-        
-        # 3. Update citizen record
-        cur.execute(
-            "UPDATE citizen SET public_address = %s WHERE userid = %s",
-            (new_addr, userid)
-        )
-        logger.info(f"Citizen record updated for user {userid}")
-        
-        # 4. Reset wallet open state
-        cur.execute(
-            "UPDATE profile SET civic_wallet_open = 0, wallet_open = 0 WHERE userid = %s",
-            (userid,)
-        )
-        
-        # 5. Update migration record
-        if migration_row:
-            cur.execute(
-                "UPDATE civic_wallet_migrations SET status = 'confirmed', migration_txid = %s, confirmed_at = NOW(), updated_at = NOW() WHERE id = %s",
-                (txid, migration_row[0])
-            )
-        else:
-            # No pending record — create one (migration was done outside our UI)
-            cur.execute(
-                "INSERT INTO civic_wallet_migrations (user_id, old_address, new_address, migration_txid, status, confirmed_at, created_at, updated_at) VALUES (%s, %s, %s, %s, 'confirmed', NOW(), NOW(), NOW())",
-                (userid, sender_addr, new_addr, txid)
-            )
-        
-        # 6. Record in feed
-        cur.execute(
-            "INSERT INTO feed (userid, address, tag, message, txid, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (userid, new_addr, 'MG', f'MG_{new_addr}', txid, blockdate, blockdate)
-        )
-        
-        db.commit()
-        logger.info(f"Civic wallet migration CONFIRMED for user {userid}: {sender_addr} -> {new_addr} (block {height})")
-        
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Civic wallet migration FAILED for user {userid}: {e}")
+    cur.execute(insert_proposal_query, (
+        userid,
+        proposal_title(proposal_data),
+        proposal_description(proposal_data),
+        proposal_data.get('category', ''),
+        proposal_data.get('participation', 0),
+        proposal_data.get('duration', 0),
+        proposal_data.get('threshold', 0),
+        proposal_data.get('expiration', 0),
+        txid,
+        addr,
+        embedded_link,
+        blockdate,
+        author_name,
+        tier,
+        lifecycle['screening_ends_at'],
+        lifecycle['voting_ends_at'],
+        lifecycle['timelock_ends_at'],
+        lifecycle['sunset_at'],
+    ))
+    proposal_id = cur.lastrowid
+    cur.execute("UPDATE forum_threads SET proposal_id = %s WHERE id = %s", (proposal_id, forum_thread_id))
+    cur.execute("UPDATE proposals SET discussion = %s WHERE id = %s", (forum_thread_id, proposal_id))
+    logger.info(f"Successfully processed voting proposal and associated forum thread for txid: {txid}")
 
 
 # Citizen-approved civic identity moves
@@ -1697,19 +1493,14 @@ def process_move_request(cur, db, cid, transaction, height, mined):
             logger.warning(f"Move request {txid} ignored: request {rival['txid']} for the same move of user {subject} is open")
             return
     status = 'contested' if rivals else 'pending'
-    try:
-        cur.execute(
-            "INSERT INTO civic_move_requests (txid, cid, user_id, old_address, new_address, note, opened_height, opened_at, status, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())",
-            (txid, cid, subject, old, new, request['note'] or None, height, utc_naive(mined), status),
-        )
-        for rival in rivals:
-            cur.execute("UPDATE civic_move_requests SET status = 'contested', updated_at = NOW() WHERE id = %s", (rival['id'],))
-        cur.execute(FEED_UPSERT, (new, subject, 'MV', f"Move requested: {old} -> {new}", f"https://ipfs.marscoin.org/ipfs/{cid}", txid, height, mined))
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    cur.execute(
+        "INSERT INTO civic_move_requests (txid, cid, user_id, old_address, new_address, note, opened_height, opened_at, status, created_at, updated_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())",
+        (txid, cid, subject, old, new, request['note'] or None, height, utc_naive(mined), status),
+    )
+    for rival in rivals:
+        cur.execute("UPDATE civic_move_requests SET status = 'contested', updated_at = NOW() WHERE id = %s", (rival['id'],))
+    cur.execute(FEED_UPSERT, (new, subject, 'MV', f"Move requested: {old} -> {new}", f"https://ipfs.marscoin.org/ipfs/{cid}", txid, height, mined))
     if rivals:
         logger.warning(f"Move request {txid} for user {subject} contested with {', '.join(r['txid'] for r in rivals)}")
     logger.info(f"Move request {txid} opened for user {subject}: {old} -> {new} at block {height}")
@@ -1746,25 +1537,20 @@ def process_move_vote(cur, db, addr, head, body, txid, height, blockdate):
         logger.warning(f"Move vote {txid} on {body} ignored: {reason}")
         return
     approve = 1 if head == 'MA' else 0
-    try:
-        cur.execute("SELECT id, txid, height FROM civic_move_votes WHERE request_id = %s AND voter_user_id = %s LIMIT 1", (request['id'], voter))
-        existing = cur.fetchone()
-        if existing is None:
-            cur.execute(
-                "INSERT INTO civic_move_votes (request_id, voter_user_id, voter_address, approve, txid, height, created_at, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())",
-                (request['id'], voter, addr, approve, txid, height),
-            )
-        elif existing['txid'] != txid and height >= existing['height']:
-            cur.execute(
-                "UPDATE civic_move_votes SET voter_address = %s, approve = %s, txid = %s, height = %s, updated_at = NOW() WHERE id = %s",
-                (addr, approve, txid, height, existing['id']),
-            )
-        cur.execute(FEED_UPSERT, (addr, voter, head, body, None, txid, height, blockdate))
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    cur.execute("SELECT id, txid, height FROM civic_move_votes WHERE request_id = %s AND voter_user_id = %s LIMIT 1", (request['id'], voter))
+    existing = cur.fetchone()
+    if existing is None:
+        cur.execute(
+            "INSERT INTO civic_move_votes (request_id, voter_user_id, voter_address, approve, txid, height, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())",
+            (request['id'], voter, addr, approve, txid, height),
+        )
+    elif existing['txid'] != txid and height >= existing['height']:
+        cur.execute(
+            "UPDATE civic_move_votes SET voter_address = %s, approve = %s, txid = %s, height = %s, updated_at = NOW() WHERE id = %s",
+            (addr, approve, txid, height, existing['id']),
+        )
+    cur.execute(FEED_UPSERT, (addr, voter, head, body, None, txid, height, blockdate))
     logger.info(f"Move vote {txid}: user {voter} {'approves' if approve else 'objects to'} {body}")
 
 
@@ -1828,7 +1614,7 @@ def apply_move_request(cur, request, rivals, height, mined):
     """
     Carries out an approved request. The account must still be where the
     request found it; otherwise the request is rejected. Rival requests of
-    the same account are rejected. The caller commits.
+    the same account are rejected. Written with the block.
     """
     subject, old, new, txid = request['user_id'], request['old_address'], request['new_address'], request['txid']
     cur.execute("SELECT public_addr FROM civic_wallet WHERE user_id = %s LIMIT 1", (subject,))
@@ -1889,24 +1675,20 @@ def settle_move_requests(cur, db, height, mined):
     by_account = {}
     for request in open_requests:
         by_account.setdefault(request['user_id'], []).append(request)
-    try:
-        for subject, requests in by_account.items():
-            live = []
-            for request in requests:
-                if height >= request['opened_height'] + MOVE_EXPIRY_BLOCKS:
-                    cur.execute("UPDATE civic_move_requests SET status = 'expired', updated_at = NOW() WHERE id = %s", (request['id'],))
-                    logger.info(f"Move request {request['txid']} of user {subject} expired at block {height}")
-                else:
-                    live.append(request)
-            tallies = {request['id']: counted_move_votes(cur, request) for request in live}
-            winner = ready_move(live, tallies, needed, height)
-            if winner is not None:
-                apply_move_request(cur, winner, [request for request in live if request is not winner], height, mined)
-            db.commit()
-    except Exception:
-        # Never leave half a move behind for a later commit to write.
-        db.rollback()
-        raise
+    # Written with the block: never half a move (process_block_transactions
+    # undoes all of the settling if any of it fails).
+    for subject, requests in by_account.items():
+        live = []
+        for request in requests:
+            if height >= request['opened_height'] + MOVE_EXPIRY_BLOCKS:
+                cur.execute("UPDATE civic_move_requests SET status = 'expired', updated_at = NOW() WHERE id = %s", (request['id'],))
+                logger.info(f"Move request {request['txid']} of user {subject} expired at block {height}")
+            else:
+                live.append(request)
+        tallies = {request['id']: counted_move_votes(cur, request) for request in live}
+        winner = ready_move(live, tallies, needed, height)
+        if winner is not None:
+            apply_move_request(cur, winner, [request for request in live if request is not winner], height, mined)
 
 
 def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_hash):
@@ -1985,33 +1767,75 @@ def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdat
 ################################################################################
 
 
+# Errors that abandon the whole block (it is processed again from the start):
+# the node failed, or the database connection or the schema did. A record
+# whose data the database refuses (IntegrityError, DataError) is skipped
+# like any other record that cannot be processed.
+BLOCK_ERRORS = (ChainReadError, MySQLdb.OperationalError, MySQLdb.InterfaceError, MySQLdb.ProgrammingError,
+                MySQLdb.InternalError, MySQLdb.NotSupportedError)
+
+
 def process_block_transactions(db, cur, block_hash, height, mined):
     """
-    Process transactions for a given block hash. The block's IPFS reads are
-    limited (IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK); records over
-    that budget are deferred to chain_record_queue.
+    Processes a block's records, writing nothing durable: the caller commits
+    them together with the block's feed_log row (record_block_processed), or
+    rolls all of them back. Each record has a savepoint, so one that cannot
+    be processed is undone on its own and the others stand.
 
     Every transaction is read from the node before any record is processed,
-    and any failed lookup raises ChainReadError: the block is then processed
-    again later, and never recorded as processed in between.
+    and any failed lookup raises ChainReadError. The IPFS documents the
+    records name are read next, before anything is written, so that the
+    block's transaction never waits on IPFS while holding locks. Those reads
+    are limited (IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK); records
+    over that budget wait in chain_record_queue.
     """
     transactions = [get_tx_details(tx) for tx in get_txs(block_hash)]
-    with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
-        for transaction in transactions:
-            tx = transaction['txid']
-            try:
+    _documents.clear()
+    try:
+        with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
+            prefetch_documents(cur, transactions)
+            for transaction in transactions:
                 process_transaction(cur, db, transaction, height, mined, block_hash)
-            except (MySQLdb.Error, ChainReadError):
-                raise  # the main loop processes this block again (after reconnecting, or a pause)
-            except Exception as e:
-                # One unreadable transaction must not hold up every later block.
-                logger.error(f"Skipping transaction {tx} in block {height}: {e}")
+    finally:
+        _documents.clear()
+    cur.execute("SAVEPOINT tracker_settle")
     try:
         settle_move_requests(cur, db, height, mined)
-    except (MySQLdb.Error, ChainReadError):
-        raise  # the main loop processes this block again
+    except BLOCK_ERRORS:
+        raise
     except Exception as e:
+        cur.execute("ROLLBACK TO SAVEPOINT tracker_settle")
         logger.error(f"Settling civic move requests at block {height} failed: {e}")
+
+
+DOCUMENT_RECORDS = ('ED_', 'SP_', 'GP_', 'PR_')
+
+
+def prefetch_documents(cur, transactions):
+    """
+    Reads the IPFS documents of a block's records before anything of the
+    block is written, as far as the budget allows, for the records that will
+    read one: from an account's current civic address (and MV_ from an
+    address that could become one). A document that cannot be read is read
+    again, or queued, when its record is processed.
+    """
+    for transaction in transactions:
+        if transaction['vin'] and transaction['vin'][0].get('coinbase') is not None:
+            continue
+        plain, _ = transaction_record(transaction)
+        if not plain or not CID_PATTERN.match(plain[3:]) or len(plain) > 103:
+            continue
+        try:
+            if plain.startswith('MV_'):
+                if any(could_be_move_destination(cur, signer) for signer in record_author.signer_addresses(transaction, get_tx_details)):
+                    ipfs_document(plain[3:], move=True)
+            elif plain.startswith(DOCUMENT_RECORDS):
+                author = record_author.record_author(transaction, get_tx_details, lambda address: get_user_by_address(cur, address) is not None)
+                userid = get_user_by_address(cur, author) if author else None
+                if userid is not None and is_civic_address_of(cur, userid, author):
+                    ipfs_document(plain[3:])
+        except IpfsUnavailable:
+            continue
 
 
 def transaction_record(transaction):
@@ -2051,15 +1875,26 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     plain, owner_address = transaction_record(transaction)
     if not plain:
         return
-    logger.info(f"Processing record {plain[:3]} in transaction {transaction['txid'][:8]}, block {height}")
+    txid = transaction['txid']
+    logger.info(f"Processing record {plain[:3]} in transaction {txid[:8]}, block {height}")
+    cur.execute("SAVEPOINT tracker_record")
     try:
         return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash)
+    except BLOCK_ERRORS:
+        raise
     except IpfsUnavailable as e:
+        cur.execute("ROLLBACK TO SAVEPOINT tracker_record")
         if queued:
             raise
-        db.rollback()
         reason = 'deferred' if isinstance(e, IpfsDeferred) else 'unavailable'
-        enqueue_record(cur, db, transaction['txid'], height, block_hash, plain, reason, str(e))
+        enqueue_record(cur, db, txid, height, block_hash, plain, reason, str(e))
+    except Exception as e:
+        # One record that cannot be processed must not hold up every later
+        # block. Nothing of it is kept.
+        cur.execute("ROLLBACK TO SAVEPOINT tracker_record")
+        if queued:
+            raise
+        logger.error(f"Record {plain[:3]} in {txid} (block {height}) skipped: {e.__class__.__name__}: {e}")
 
 
 def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash):
@@ -2112,7 +1947,6 @@ def enqueue_record(cur, db, txid, height, block_hash, record, reason, error):
         "VALUES (%s, %s, %s, %s, %s, 0, %s, %s, 'pending', NOW(), NOW())",
         (txid, height, block_hash, record[:100], reason, utc_now(), error[:255]),
     )
-    db.commit()
     logger.warning(f"Record {record[:3]} in {txid} (block {height}) queued: {error}")
 
 
@@ -2169,8 +2003,10 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
         (utc_now(), max(fetches, 1) * 2),
     )
     rows = cur.fetchall()
+    _documents.clear()
     with fetch_budget(fetches, seconds, fetches):
         for row in rows:
+            _documents.clear()
             try:
                 process_queued_record(cur, db, row)
             except IpfsDeferred:
@@ -2190,6 +2026,57 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
 
 # The main loop
 ##################
+
+# Only one tracker may write at a time: two would process the same blocks
+# twice. MySQL holds a named lock for as long as the connection lives.
+TRACKER_LOCK = 'martianrepublic.blockanalyzer'
+
+
+def acquire_tracker_lock(cur):
+    cur.execute("SELECT GET_LOCK(%s, 0) AS acquired", (TRACKER_LOCK,))
+    row = cur.fetchone()
+    return bool(row) and row['acquired'] == 1
+
+
+def connect_with_lock(wait):
+    """
+    A database connection holding the tracker lock, or (None, None) when
+    the database cannot be reached, or another tracker holds the lock and
+    `wait` is false.
+    """
+    while True:
+        db, cur = db_connect()
+        if not db or not cur:
+            return None, None
+        if acquire_tracker_lock(cur):
+            return db, cur
+        db.close()
+        if not wait:
+            logger.critical(f"Another tracker holds the database lock '{TRACKER_LOCK}'. Stop blockanalyzer.service first.")
+            return None, None
+        logger.error(f"Another tracker holds the database lock '{TRACKER_LOCK}'; this one waits and tries again in 60 s")
+        time.sleep(60)
+
+
+def process_block_by_hand(db, cur, height):
+    """
+    Processes one block given on the command line. Its records are written,
+    but feed_log is not: the main loop's position is not moved, so no block
+    is skipped. Records already recorded are recognised and kept once.
+    """
+    block = get_specific_block_details(cur, height)
+    if block is None:
+        return None
+    logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
+    try:
+        process_block_transactions(db, cur, block.hash, block.height, block.mined)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    logger.info(f"Block {block.height} processed by hand; feed_log was not changed")
+    return block
+
 
 CHAIN_RETRY_SECONDS = 5
 CHAIN_RETRY_MAX_SECONDS = 300
@@ -2272,27 +2159,24 @@ def tracker_step(db, cur, state):
 
 
 def main_loop():
+    # A block height on the command line processes that block alone.
+    specific_block_height = int(sys.argv[1]) if len(sys.argv) > 1 else None
     logger.info(f"Starting... (blocks are processed at {TRACKER_CONFIRMATIONS} confirmations)")
-    db, cur = db_connect()
-    if not db or not cur:  # Check if initial connection failed
-        logger.critical("Initial database connection failed. Exiting.")
+    db, cur = connect_with_lock(wait=specific_block_height is None)
+    if not db or not cur:
+        logger.critical("No database connection holding the tracker lock. Exiting.")
         sys.exit(1)
 
-    # Check if a specific block height is provided as an argument
-    specific_block_height = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    state = LoopState()
+    if specific_block_height:
+        try:
+            process_block_by_hand(db, cur, specific_block_height)
+        finally:
+            db.close()
+        return
 
+    state = LoopState()
     while True:
         try:
-            if specific_block_height:
-                # Process the specific block
-                block = get_specific_block_details(cur, specific_block_height)
-                if block is None:
-                    break
-                logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
-                process_block_transactions(db, cur, block.hash, block.height, block.mined)
-                record_block_processed(cur, db, block)
-                break  # Exit after processing the specific block
             time.sleep(tracker_step(db, cur, state))
         except ChainReadError as e:
             db.rollback()
@@ -2301,7 +2185,11 @@ def main_loop():
         except MySQLdb.Error as e:
             logger.error("Database error occurred: %s", e)
             time.sleep(5)
-            db, cur = db_connect()  # Attempt to reconnect
+            try:
+                db.close()
+            except Exception:
+                pass
+            db, cur = connect_with_lock(wait=True)  # reconnect; the lock went with the old connection
             if not db or not cur:
                 # Exit non-zero so the service manager starts a fresh process.
                 logger.error("Reconnection failed. Exiting.")
@@ -2310,6 +2198,11 @@ def main_loop():
             logger.info("Shutting down...")
             break
         except Exception as e:
+            # Nothing half-done may be committed with a later block.
+            try:
+                db.rollback()
+            except MySQLdb.Error:
+                pass
             logger.error("An unexpected error occurred: %s", e)
             time.sleep(10)  # Delay before retrying after an error
 

@@ -4,6 +4,24 @@ The tracker (`scripts/track_blockchain.py`, run as `blockanalyzer.service`) read
 
 It runs from `scripts/` (it reads `../.env` and writes `./track_marscoin.log`).
 
+## How a block is written
+
+- **One transaction per block.** A block's records, its `feed_log` row and `tracker_state` are committed together. If anything fails (the node, the database connection), none of it is kept and the block is processed again. Each record has a savepoint: a record that cannot be processed (bad data, a row the database refuses) is undone on its own, logged as `skipped`, and the block's other records stand.
+- **IPFS first.** The documents a block's records name are read before anything of the block is written, so the transaction never waits on IPFS while holding locks.
+- **One tracker at a time.** The tracker holds the MySQL lock `martianrepublic.blockanalyzer` (`GET_LOCK`) for as long as its connection lives. A second tracker waits (and logs that it waits); a block processed by hand refuses to start while the service runs.
+- **`feed_log` has one row per block** (unique key on `block`).
+
+## Processing one block by hand
+
+```
+cd /var/www/martianrepublic.org/scripts
+sudo systemctl stop blockanalyzer.service
+python3 track_blockchain.py <height>
+sudo systemctl start blockanalyzer.service
+```
+
+This processes that block's records again. It does not write `feed_log` or `tracker_state`, so the service's position is unchanged and no block is skipped. Records already recorded are recognised (by transaction id) and not counted twice. The block must have `TRACKER_CONFIRMATIONS` confirmations.
+
 ## Settings (`.env`)
 
 All are optional; the defaults are shown.
