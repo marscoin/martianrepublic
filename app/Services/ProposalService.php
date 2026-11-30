@@ -28,8 +28,13 @@ class ProposalService
         // proposals move on with the others.
         $this->resolveChallenges();
 
+        // Only a proposal whose transaction is mined moves on. The website
+        // records one from a mempool transaction, which may never be mined;
+        // the chain tracker sets `mined` when it sees it in a block.
+
         // Screening → voting
         Proposal::where('status', 'screening')
+            ->whereNotNull('mined')
             ->whereNotNull('screening_ends_at')
             ->where('screening_ends_at', '<=', $now)
             ->update(['status' => 'voting']);
@@ -39,6 +44,7 @@ class ProposalService
         // the proposal stays in 'voting'.
         $tracker = app(TrackerProgress::class);
         Proposal::where('status', 'voting')
+            ->whereNotNull('mined')
             ->whereNotNull('voting_ends_at')
             ->where('voting_ends_at', '<=', $now)
             ->get()

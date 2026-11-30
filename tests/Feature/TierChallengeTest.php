@@ -50,6 +50,7 @@ function screeningProposal(User $author, int $screeningHoursLeft = 60): Proposal
 {
     return Proposal::create([
         'user_id' => $author->id, 'title' => 'Water rights', 'tier' => 'signal', 'status' => 'screening',
+        'mined' => now()->subDay(),
         'screening_ends_at' => now()->addHours($screeningHoursLeft),
         'voting_ends_at' => now()->addHours($screeningHoursLeft)->addDays(7),
     ]);
@@ -126,7 +127,7 @@ test('challenges from before this change no longer hold their proposals', functi
     $author = challenger('author@example.com');
     // Challenged months ago with the old 48-hour expiry nobody acted on.
     $stuck = Proposal::create(['user_id' => $author->id, 'title' => 'Old', 'tier' => 'signal', 'status' => 'challenged',
-        'screening_ends_at' => now()->subDays(60), 'voting_ends_at' => now()->addDays(1)]);
+        'mined' => now()->subDays(63), 'screening_ends_at' => now()->subDays(60), 'voting_ends_at' => now()->addDays(1)]);
     DB::table('proposal_challenges')->insert(['proposal_id' => $stuck->id, 'challenger_user_id' => 99, 'current_tier' => 'signal',
         'proposed_tier' => 'legislative', 'status' => 'open', 'expires_at' => now()->subDays(58), 'created_at' => now()->subDays(60), 'updated_at' => now()->subDays(60)]);
     // Marked challenged with no challenge row at all.

@@ -302,6 +302,17 @@ class TrackerCounting(TrackerTestCase):
         self.count(self.chain.vote(join, 0))
         self.assertEqual(self.votes, [])
 
+    def test_votes_on_a_proposal_that_is_not_mined_are_not_counted(self):
+        # Review M3: the website records a proposal from a mempool transaction.
+        self.db.conn.execute('UPDATE proposals SET mined = NULL WHERE id = 14')
+        self.db.conn.commit()
+        join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.count(self.chain.vote(join, 0))
+        self.assertEqual(self.votes, [])
+        self.assertEqual(self.credits, [])
+        self.assertIn('not confirmed on the chain', ' '.join(logs.output))
+
     def test_lifecycle_for_a_proposal_first_seen_on_chain(self):
         mined = datetime.fromtimestamp(datetime(2026, 11, 10, 0, 0, tzinfo=__import__('datetime').timezone.utc).timestamp())
         life = tracker.proposal_lifecycle('operational', mined)

@@ -110,3 +110,8 @@ SELECT liveness_link, GROUP_CONCAT(userid) FROM citizen WHERE liveness_link LIKE
 - Version 1 records (unsigned) keep counting under today's rules, for applicants who published before. Once the app and the website have published version 2 for a while, unsigned records from accounts created after an announced date stop counting.
 - Work needed: the app (`blue_modules/citizenship-publication.js`, `prepareCitizenshipPublication`: sign with the civic key before pinning), the website (`resources/views/citizen/join.blade.php`: the same, with the unlocked wallet key), and the tracker (`parse_application`, plus tests with real signatures, as `scripts/tests/test_civic_moves.py` makes them).
 - Optional, same round: ask the liveness video to show the applicant's civic address, so that a video cannot be reused by another account.
+
+## Read-only review commands
+
+- `php artisan votes:review-issuances [--proposal=ID] [--all]` lists counted votes whose ballot issuance fails today's rule (at least three inputs, each the current civic address of a different citizen). It judges by today's registry, so a citizen who has moved since shows up as "not a current civic address": read each row before acting.
+- `php artisan proposals:unmined [--all]` lists proposals the website recorded ahead of their block (`mined` NULL) whose transaction is in a block after all. Such a proposal neither opens for voting nor counts votes until `mined` is set. Processing its block by hand (above) confirms it when its author still signs with that civic address and is a citizen; otherwise review it and set `mined` to the block time shown.

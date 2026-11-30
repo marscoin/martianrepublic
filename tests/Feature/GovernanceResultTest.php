@@ -46,6 +46,7 @@ function proposalWithVotes(string $tier, int $yes, int $no, int $abstain = 0, ar
         'tier' => $tier,
         'status' => 'voting',
         'active' => 1,
+        'mined' => now()->subDays(23),
         'screening_ends_at' => now()->subDays(20),
         'voting_ends_at' => now()->subMinute(),
     ], $attributes));
@@ -178,6 +179,24 @@ test('nothing is decided before the chain tracker has reported its progress', fu
     Schema::connection('sqlite')->drop('tracker_state');
     (new ProposalService)->syncPhases();
     expect($proposal->refresh()->status)->toBe('voting');
+});
+
+test('a proposal whose transaction was never mined neither opens for voting nor is decided', function () {
+    citizens(10);
+    // Recorded by the website from a mempool transaction that never confirmed.
+    $closed = proposalWithVotes('signal', 3, 0, 0, ['mined' => null]);
+    $screening = Proposal::forceCreate(['title' => 'Unmined', 'tier' => 'signal', 'status' => 'screening', 'active' => 1,
+        'screening_ends_at' => now()->subDay(), 'voting_ends_at' => now()->addDays(6)]);
+
+    (new ProposalService)->syncPhases();
+
+    expect($closed->refresh()->status)->toBe('voting');
+    expect($screening->refresh()->status)->toBe('screening');
+
+    // Once the tracker sees it mined, it moves on.
+    $screening->forceFill(['mined' => now()->subDays(2)])->save();
+    (new ProposalService)->syncPhases();
+    expect($screening->refresh()->status)->toBe('voting');
 });
 
 test('a passed binding proposal takes effect after its timelock and later reaches sunset', function () {

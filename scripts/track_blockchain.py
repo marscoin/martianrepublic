@@ -708,7 +708,7 @@ def find_proposal_by_ipfs(cur, ipfs_hash):
     if not CID_PATTERN.match(ipfs_hash or ''):
         return None
     cur.execute(
-        "SELECT id, screening_ends_at, voting_ends_at FROM proposals WHERE ipfs_hash = %s OR ipfs_hash LIKE %s "
+        "SELECT id, mined, screening_ends_at, voting_ends_at FROM proposals WHERE ipfs_hash = %s OR ipfs_hash LIKE %s "
         "ORDER BY (voting_ends_at IS NULL), id LIMIT 1",
         (ipfs_hash, f"%/{ipfs_hash}"),
     )
@@ -788,6 +788,11 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
         logger.error(f"Vote {txid} not counted: no proposal with IPFS hash {body}")
         return
     proposal_id = proposal['id']
+    if proposal['mined'] is None:
+        # Recorded by the website from a transaction in the mempool, which
+        # may never be mined (or be replaced): not a proposal until it is.
+        logger.warning(f"Vote {txid} not counted: proposal {proposal_id} is not confirmed on the chain")
+        return
 
     cur.execute("SELECT 1 FROM votes WHERE txid = %s LIMIT 1", (txid,))
     if cur.fetchone():
