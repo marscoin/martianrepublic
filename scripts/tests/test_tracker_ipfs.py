@@ -208,6 +208,31 @@ class BlockBudget(TrackerTestCase):
         tracker.drain_record_queue(self.db, self.db, fetches=2)
         self.assertEqual([row['status'] for row in self.queue()], ['done', 'done', 'pending'])
 
+    def test_one_sender_cannot_use_the_whole_budget_of_a_block(self):
+        tracker.IPFS_FETCHES_PER_BLOCK = 20
+        saved = tracker.IPFS_FETCHES_PER_SENDER
+        tracker.IPFS_FETCHES_PER_SENDER = 3
+        try:
+            spammer = self.user(A('spammer'))
+            poster = self.user(A('poster'))
+            for n in range(1, 6):
+                self.ipfs[f'QmJunk{n}'] = {'data': {'post': f'junk {n}'}}
+                self.send(f'SP_QmJunk{n}', A('spammer'))
+            self.ipfs['QmPost'] = {'data': {'post': 'post'}}
+            self.send('SP_QmPost', A('poster'))
+            with self.assertLogs(tracker.logger, 'WARNING'):
+                tracker.process_block_transactions(self.db, self.db, 'blockhash', 100, MINED)
+            self.assertEqual(len(self.feed('SP', userid=spammer)), 3)
+            self.assertEqual(len(self.feed('SP', userid=poster)), 1)
+            self.assertEqual(len(self.queue()), 2)
+            # The queue gives the same sender the same share, and goes on past it.
+            self.ipfs['QmLate'] = {'data': {'post': 'late'}}
+            tracker.IPFS_FETCHES_PER_SENDER = 1
+            tracker.drain_record_queue(self.db, self.db)
+            self.assertEqual([row['status'] for row in self.queue()], ['done', 'pending'])
+        finally:
+            tracker.IPFS_FETCHES_PER_SENDER = saved
+
     def test_move_requests_have_a_smaller_share_and_wait_behind_accounts_records(self):
         self.user(A('poster'))
         # Addresses no account knows, as a move request's sender is.

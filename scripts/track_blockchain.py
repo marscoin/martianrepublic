@@ -433,6 +433,7 @@ IPFS_MAX_BYTES = env_number('IPFS_MAX_BYTES', 64 * 1024)
 IPFS_FETCHES_PER_BLOCK = env_number('IPFS_FETCHES_PER_BLOCK', 20)
 IPFS_SECONDS_PER_BLOCK = env_number('IPFS_SECONDS_PER_BLOCK', 60, float)
 IPFS_MOVE_FETCHES_PER_BLOCK = env_number('IPFS_MOVE_FETCHES_PER_BLOCK', 3)
+IPFS_FETCHES_PER_SENDER = env_number('IPFS_FETCHES_PER_SENDER', 5)
 IPFS_QUEUE_FETCHES = env_number('IPFS_QUEUE_FETCHES', 10)
 IPFS_QUEUE_SECONDS = env_number('IPFS_QUEUE_SECONDS', 30, float)
 IPFS_FAILED_SECONDS = env_number('IPFS_FAILED_SECONDS', 900, float)
@@ -447,20 +448,33 @@ class IpfsDeferred(IpfsUnavailable):
     """The fetch budget of this block (or queue run) is spent; the record is read later."""
 
 
-class FetchBudget:
-    """How many fetches, and seconds of fetching, a block or a queue run may spend on IPFS."""
+class SenderShareSpent(IpfsDeferred):
+    """This sender's share of the budget is spent; other senders' records may still be read."""
 
-    def __init__(self, fetches, seconds, move_fetches=None):
+
+class FetchBudget:
+    """
+    How many fetches, and seconds of fetching, a block or a queue run may
+    spend on IPFS: in all, on move requests, and for any one sender.
+    """
+
+    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None):
         self.fetches = fetches
         self.move_fetches = fetches if move_fetches is None else move_fetches
+        self.sender_fetches = fetches if sender_fetches is None else sender_fetches
         self.seconds = seconds
+        self.by_sender = {}
 
-    def spend(self, move=False):
+    def spend(self, move=False, sender=None):
         if self.fetches <= 0 or self.seconds <= 0 or (move and self.move_fetches <= 0):
             raise IpfsDeferred("the IPFS budget of this block is spent")
+        if sender is not None and self.by_sender.get(sender, 0) >= self.sender_fetches:
+            raise SenderShareSpent(f"{sender} has used its share of this block's IPFS budget")
         self.fetches -= 1
         if move:
             self.move_fetches -= 1
+        if sender is not None:
+            self.by_sender[sender] = self.by_sender.get(sender, 0) + 1
 
     def took(self, seconds):
         self.seconds -= seconds
@@ -474,8 +488,8 @@ _block_documents = None  # documents read for the block being processed (prefetc
 class fetch_budget:
     """with fetch_budget(...): IPFS reads inside are limited to that budget."""
 
-    def __init__(self, fetches, seconds, move_fetches=None):
-        self.budget = FetchBudget(fetches, seconds, move_fetches)
+    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None):
+        self.budget = FetchBudget(fetches, seconds, move_fetches, sender_fetches)
 
     def __enter__(self):
         global _fetch_budget
@@ -549,14 +563,15 @@ def fetch_ipfs_data(ipfs_hash):
     return document
 
 
-def ipfs_document(cid, move=False):
+def ipfs_document(cid, move=False, sender=None):
     """
     The document a record names, read within the budget in force, or None
     when it is invalid: then the record is dropped. Raises IpfsUnavailable
     when it cannot be read now, and IpfsDeferred when the budget is spent;
     either way the record waits in chain_record_queue. `move` marks a move
     request, which comes from an address no account knows yet and so has a
-    smaller share of the budget.
+    smaller share of the budget; `sender`, the record's sender, which may
+    use only IPFS_FETCHES_PER_SENDER of it.
     """
     if _block_documents is not None and cid in _block_documents:
         return _block_documents[cid]
@@ -567,7 +582,7 @@ def ipfs_document(cid, move=False):
             return None
         raise IpfsUnavailable(f"IPFS document {cid} failed recently")
     if _fetch_budget is not None:
-        _fetch_budget.spend(move)
+        _fetch_budget.spend(move, sender)
     started = time.monotonic()
     try:
         document = fetch_ipfs_data(cid)
@@ -841,7 +856,7 @@ def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockd
     if not is_civic_address_of(cur, userid, addr):
         logger.warning(f"Signed post {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
         return
-    ipfs_data = ipfs_document(body)
+    ipfs_data = ipfs_document(body, sender=addr)
 
     # If the IPFS fetch is unsuccessful or the 'post' field is missing, log an error and skip caching
     if not ipfs_data or 'data' not in ipfs_data or 'post' not in ipfs_data['data']:
@@ -1001,7 +1016,7 @@ def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height,
 
 def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockdate, block_hash):
     embedded_link = f"https://ipfs.marscoin.org/ipfs/{body}"
-    ipfs_data = ipfs_document(body)
+    ipfs_data = ipfs_document(body, sender=addr)
 
     # Check if IPFS data was successfully fetched
     if not ipfs_data or 'data' not in ipfs_data or 'message' not in ipfs_data['data']:
@@ -1080,7 +1095,7 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
         return
     # The document is read before anything is written, so that a record
     # waiting for IPFS leaves nothing behind.
-    edata = ipfs_document(body)
+    edata = ipfs_document(body, sender=addr)
     if not isinstance(edata, dict):
         logger.warning(f"Application {txid} of user {userid} dropped: its record on IPFS is not an application")
         return
@@ -1316,7 +1331,7 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         logger.warning(f"Proposal {txid} of user {userid} skipped: the author was not a citizen at block {height}")
         return
     embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
-    ipfs_data = ipfs_document(body)
+    ipfs_data = ipfs_document(body, sender=addr)
     if not ipfs_data or 'data' not in ipfs_data:
         logger.error(f"IPFS data not accessible for hash: {body}. Skipping caching voting proposal.")
         return
@@ -1568,7 +1583,7 @@ def examine_move_request(cur, cid, transaction):
     signers = record_author.signer_addresses(transaction, get_tx_details)
     if not any(could_be_move_destination(cur, signer) for signer in signers):
         return None, "it was not sent from an address that could become a civic address"
-    document = ipfs_document(cid, move=True)
+    document = ipfs_document(cid, move=True, sender=signers[0] if len(signers) == 1 else None)
     if document is None:
         return None, "the record on IPFS could not be read as JSON"
     request, reason = parse_move_request(document)
@@ -1922,7 +1937,7 @@ def process_block_transactions(db, cur, block_hash, height, mined, median_time=N
     transactions = [get_tx_details(tx) for tx in get_txs(block_hash)]
     _block_documents = {}
     try:
-        with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
+        with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK, IPFS_FETCHES_PER_SENDER):
             prefetch_documents(cur, transactions)
             for transaction in transactions:
                 process_transaction(cur, db, transaction, height, mined, block_hash, median_time=median_time)
@@ -1961,11 +1976,11 @@ def prefetch_documents(cur, transactions):
                 continue  # dropped when processed (process_record)
             if plain.startswith('MV_'):
                 if could_be_move_destination(cur, signers[0]):
-                    ipfs_document(plain[3:], move=True)
+                    ipfs_document(plain[3:], move=True, sender=signers[0])
             elif plain.startswith(DOCUMENT_RECORDS):
                 userid = get_user_by_address(cur, signers[0])
                 if userid is not None and is_civic_address_of(cur, userid, signers[0]):
-                    ipfs_document(plain[3:])
+                    ipfs_document(plain[3:], sender=signers[0])
         except IpfsUnavailable:
             continue
 
@@ -2150,10 +2165,13 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
         (utc_now(), max(fetches, 1) * 2),
     )
     rows = cur.fetchall()
-    with fetch_budget(fetches, seconds, fetches):
+    with fetch_budget(fetches, seconds, fetches, IPFS_FETCHES_PER_SENDER):
         for row in rows:
             try:
                 process_queued_record(cur, db, row)
+            except SenderShareSpent:
+                db.rollback()
+                continue  # this sender's turn is over; others go on
             except IpfsDeferred:
                 db.rollback()
                 return  # the budget is spent; the rest waits for the next run

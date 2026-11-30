@@ -35,6 +35,7 @@ All are optional; the defaults are shown.
 | `IPFS_MAX_BYTES` | 65536 | Largest record document read; a larger one is invalid. |
 | `IPFS_FETCHES_PER_BLOCK` / `IPFS_SECONDS_PER_BLOCK` | 20 / 60 s | IPFS budget of one block. Records over it wait in `chain_record_queue`. |
 | `IPFS_MOVE_FETCHES_PER_BLOCK` | 3 | Share of that budget for move requests (`MV_`), which anyone can send. |
+| `IPFS_FETCHES_PER_SENDER` | 5 | Share of a block's (or a queue run's) budget for any one sending address. |
 | `IPFS_QUEUE_FETCHES` / `IPFS_QUEUE_SECONDS` | 10 / 30 s | Budget for reading queued records, after each block and while waiting for one. |
 | `IPFS_FAILED_SECONDS` | 900 | A CID that could not be read is not asked for again for this long. An invalid one is never asked for again (until a restart). |
 | `IPFS_RETRY_SECONDS` / `IPFS_RETRY_ATTEMPTS` | 300 / 20 | First delay before a queued record is tried again (it doubles, up to 6 hours), and how many attempts before it is marked `failed` (about four days). |
