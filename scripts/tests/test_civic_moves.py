@@ -193,10 +193,11 @@ class OpeningRequests(MoveTestCase):
     def test_a_request_sent_from_any_other_address_is_ignored(self):
         ada, old, new = self.mover()
         # Whoever else holds the old key cannot send it, nor can a third party re-send it.
-        self.publish_ignored(self.document(old, new), old.address, 'not from the new address')
+        # (The old address is an account's address, so its record is not even read.)
+        self.publish_ignored(self.document(old, new), old.address, 'could become a civic address')
         self.publish_ignored(self.document(old, new), Key('stranger').address, 'not from the new address')
         # Coins merely paid to the new address prove nothing.
-        self.publish_ignored(self.document(old, new), old.address, 'not from the new address', change_to=new.address)
+        self.publish_ignored(self.document(old, new), old.address, 'could become a civic address', change_to=new.address)
 
     def test_the_old_address_must_be_the_current_civic_address(self):
         hd = Key('ada-hd')
@@ -209,21 +210,26 @@ class OpeningRequests(MoveTestCase):
         ada, old, new = self.mover()
         taken = Key('taken')
         self.user(taken.address)
-        self.publish_ignored(self.document(old, taken), taken.address, 'belongs to another account')
+        # Refused before the record is read: the sender is another account's address.
+        self.publish_ignored(self.document(old, taken), taken.address, 'could become a civic address')
 
         on_citizen_record = Key('claimed')
         self.user(Key('bob').address, citizen_address=on_citizen_record.address)
-        self.publish_ignored(self.document(old, on_citizen_record), on_citizen_record.address, 'belongs to another account')
+        self.publish_ignored(self.document(old, on_citizen_record), on_citizen_record.address, 'could become a civic address')
+        # The rule itself, as it is checked again when a request applies.
+        self.assertIn('belongs to another account', tracker.move_destination_problem(self.db, taken.address, ada))
 
     def test_the_new_address_must_not_be_a_web_wallet_address_even_of_the_same_account(self):
         hd = Key('ada-hd')
         ada, old, new = self.mover(hd=[hd.address])
-        self.publish_ignored(self.document(old, hd), hd.address, 'web wallet')
+        self.publish_ignored(self.document(old, hd), hd.address, 'could become a civic address')
+        self.assertIn('web wallet', tracker.move_destination_problem(self.db, hd.address, ada))
 
     def test_the_new_address_must_not_be_retired(self):
         ada, old, new = self.mover()
         self.db.insert('retired_addresses', address=new.address, reason='key exposed')
-        self.publish_ignored(self.document(old, new), new.address, 'is retired')
+        self.publish_ignored(self.document(old, new), new.address, 'could become a civic address')
+        self.assertIn('is retired', tracker.move_destination_problem(self.db, new.address, ada))
 
     def test_records_of_the_wrong_shape_are_ignored(self):
         ada, old, new = self.mover()
@@ -240,11 +246,12 @@ class OpeningRequests(MoveTestCase):
         ]
         for document, words in cases:
             self.publish_ignored(document, new.address, words)
-        self.publish_ignored(None, new.address, 'not a JSON object')  # IPFS unreachable
+        self.publish_ignored(None, new.address, 'could not be read')  # not on IPFS, or not JSON
 
     def test_the_same_address_twice_is_ignored(self):
         ada, old, new = self.mover()
-        self.publish_ignored(self.document(old, old), old.address, 'are the same')
+        # Sent from an account's address, so refused before its record is read.
+        self.publish_ignored(self.document(old, old), old.address, 'could become a civic address')
 
 
 class RetiredOldAddress(MoveTestCase):
@@ -650,7 +657,7 @@ class OwnersMoveMadeInTheDatabaseFirst(MoveTestCase):
         with self.assertLogs(tracker.logger, 'WARNING') as logs:
             txid = self.request_move(self.old, self.new)
         self.assertIsNone(self.request(txid))
-        self.assertIn('not the current civic address', ' '.join(logs.output))
+        self.assertIn('could become a civic address', ' '.join(logs.output))
 
     def test_an_unconfirmed_migration_does_not_qualify(self):
         self.db.conn.execute("UPDATE civic_wallet_migrations SET status = 'pending'")

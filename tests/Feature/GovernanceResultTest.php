@@ -148,6 +148,38 @@ test('nothing is decided while voting is open, and a result is decided once', fu
     expect($closed->refresh()->status)->toBe('passed');
 });
 
+test('a closed vote is decided only once the chain tracker has counted past its end', function () {
+    citizens(10);
+    $proposal = proposalWithVotes('signal', 3, 0, 0, ['voting_ends_at' => Carbon::parse('2026-11-30 12:00:00')]);
+
+    // The tracker is behind: its settled blocks are from before voting ended.
+    // Votes cast in time may still be on their way, so nothing is decided.
+    $this->trackerSettledAt('2026-11-30 11:59:59');
+    (new ProposalService)->syncPhases();
+    expect($proposal->refresh()->status)->toBe('voting');
+
+    // A vote mined in time is counted when the tracker gets to it.
+    DB::table('votes')->insert(['proposal_id' => $proposal->id, 'vote' => 'N', 'txid' => 'late-but-in-time']);
+    $this->trackerSettledAt('2026-11-30 12:00:00');
+    (new ProposalService)->syncPhases();
+    $proposal->refresh();
+    expect($proposal->status)->toBe('passed');
+    expect((new ProposalService)->tallyVotes($proposal->id)['nays'])->toBe(1);
+});
+
+test('nothing is decided before the chain tracker has reported its progress', function () {
+    citizens(10);
+    $proposal = proposalWithVotes('signal', 3, 0);
+
+    DB::table('tracker_state')->delete();
+    (new ProposalService)->syncPhases();
+    expect($proposal->refresh()->status)->toBe('voting');
+
+    Schema::connection('sqlite')->drop('tracker_state');
+    (new ProposalService)->syncPhases();
+    expect($proposal->refresh()->status)->toBe('voting');
+});
+
 test('a passed binding proposal takes effect after its timelock and later reaches sunset', function () {
     citizens(8);
     $proposal = proposalWithVotes('operational', 4, 0, 0, [

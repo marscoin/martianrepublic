@@ -34,11 +34,15 @@ class ProposalService
             ->where('screening_ends_at', '<=', $now)
             ->update(['status' => 'voting']);
 
-        // Voting closed: decide the result
+        // Voting closed: decide the result, once the chain tracker has
+        // counted every vote cast in time (see TrackerProgress). Until then
+        // the proposal stays in 'voting'.
+        $tracker = app(TrackerProgress::class);
         Proposal::where('status', 'voting')
             ->whereNotNull('voting_ends_at')
             ->where('voting_ends_at', '<=', $now)
             ->get()
+            ->filter(fn (Proposal $proposal) => $tracker->votesFinal($proposal->voting_ends_at))
             ->each(fn (Proposal $proposal) => $this->decide($proposal));
 
         // Legacy expiration (pre-tier proposals)

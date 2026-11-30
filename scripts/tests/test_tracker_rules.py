@@ -75,6 +75,12 @@ CREATE TABLE votes (id INTEGER PRIMARY KEY AUTOINCREMENT, vote TEXT, proposal_id
     ballot_vout INTEGER, mined TEXT, block INTEGER, created_at TEXT, UNIQUE (vote, txid));
 CREATE TABLE ballot_credits (id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER, join_txid TEXT, address TEXT,
     user_id INTEGER, created_at TEXT, UNIQUE (proposal_id, address), UNIQUE (proposal_id, user_id));
+CREATE TABLE feed_log (id INTEGER PRIMARY KEY AUTOINCREMENT, block INTEGER, hash TEXT, mined TEXT, processed_at TEXT);
+CREATE TABLE tracker_state (id INTEGER PRIMARY KEY, height INTEGER, block_hash TEXT, block_time TEXT, median_time TEXT,
+    settled_height INTEGER, settled_median_time TEXT, updated_at TEXT);
+CREATE TABLE chain_record_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, txid TEXT UNIQUE, height INTEGER, block_hash TEXT,
+    record TEXT, reason TEXT, attempts INTEGER DEFAULT 0, next_attempt_at TEXT, last_error TEXT, status TEXT DEFAULT 'pending',
+    created_at TEXT, updated_at TEXT);
 """
 
 
@@ -159,12 +165,14 @@ class TrackerTestCase(unittest.TestCase):
         self.ipfs = {}
         self.saved = (tracker.fetch_ipfs_data, tracker.get_tx_details)
         tracker.fetch_ipfs_data = self.ipfs.get
+        tracker.reset_ipfs_state()
         self.next_user = 1
         self.next_tx = 1
         self.db.insert('population', block=100, general_public_count=0, citizen_count=0)
 
     def tearDown(self):
         tracker.fetch_ipfs_data, tracker.get_tx_details = self.saved
+        tracker.reset_ipfs_state()
         self.db.conn.close()
 
     def user(self, civic, citizen=False, ct_block=None, hd=(), citizen_address=None):

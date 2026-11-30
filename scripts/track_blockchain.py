@@ -94,6 +94,14 @@ DB_CONFIG = {
 MARSCOIN_EXEC_PATH = os.getenv('MARSCOIN_EXEC_PATH')
 MARSCOIN_CONF_PATH = os.getenv('MARSCOIN_CONF_PATH')
 
+
+def env_number(name, default, kind=int):
+    try:
+        return kind(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def db_connect(attempts=3, delay=5):
     """
     Attempts to connect to the database with a specified number of retries.
@@ -124,24 +132,6 @@ def execute_query(cursor, query, params=None, commit=False):
     except MySQLdb.Error as e:
         logger.error("Query execution error: %s", e)
         cursor.connection.rollback()
-
-def get_current_block():
-    """
-    Fetches the current blockchain height.
-    """
-    try:
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblockchaininfo"]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        if p.returncode == 0:
-            blockchain_info = json.loads(output)
-            return blockchain_info.get('blocks', 0)
-        else:
-            logger.error("Error getting current blockchain height: %s", errors)
-    except Exception as e:
-        logger.error("Exception getting current blockchain height: %s", e)
-    return 0
-
 
 def get_txs(block_hash):
     """
@@ -198,6 +188,43 @@ def get_tx_details(txid):
     return None
  
 
+class Block:
+    """A block as the tracker uses it. `mined` is its time as local time, as elsewhere in this script."""
+
+    def __init__(self, details):
+        self.height = details['height']
+        self.hash = details['hash']
+        self.time = details['time']
+        self.median_time = details.get('mediantime', details['time'])
+        self.previous_hash = details.get('previousblockhash')
+        self.confirmations = details.get('confirmations', 0)
+        self.mined = datetime.fromtimestamp(self.time)
+
+
+def node(*args):
+    """The node's answer to a marscoin-cli call, parsed as JSON where it is JSON, or None on failure."""
+    command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, *[str(arg) for arg in args]]
+    p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
+    output, errors = p.communicate()
+    if p.returncode != 0:
+        logger.error(f"marscoin-cli {args[0]} failed: {errors.strip()}")
+        return None
+    output = output.strip()
+    try:
+        return json.loads(output)
+    except ValueError:
+        return output
+
+
+def block_at(height):
+    """The block at a height of the node's active chain, or None."""
+    block_hash = node("getblockhash", height)
+    if not isinstance(block_hash, str):
+        return None
+    details = node("getblock", block_hash)
+    return Block(details) if isinstance(details, dict) else None
+
+
 def load_next_block(cur):
     """
     Fetches the next unprocessed block based on the last entry in feed_log.
@@ -205,73 +232,67 @@ def load_next_block(cur):
     try:
         cur.execute('SELECT * FROM feed_log ORDER BY block DESC LIMIT 1')
         last_processed_block = cur.fetchone()
-        
         next_block_height = last_processed_block['block'] + 1 if last_processed_block else 1
-        
-        # Getting the next block's hash
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblockhash", str(next_block_height)]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        
-        if p.returncode != 0:
-            #logger.error(f"Error getting block hash for height {next_block_height}: {errors}")
-            return None, None, None
-
-        next_block_hash = output.strip()
-
-        # Getting details for the next block
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblock", next_block_hash]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        
-        if p.returncode != 0:
-            logger.error(f"Error getting details for block hash {next_block_hash}: {errors}")
-            return None, None, None
-
-        block_details = json.loads(output)
-        mined_date = datetime.fromtimestamp(block_details['time'])
-
-        return block_details['height'], block_details['hash'], mined_date
-
+        tip = node("getblockcount")
+        if not isinstance(tip, int) or tip < next_block_height:
+            return None
+        return block_at(next_block_height)
     except MySQLdb.Error:
         # A dropped connection must reach the main loop, which reconnects.
         # Swallowing it here once left the tracker idle for months.
         raise
     except Exception as e:
         logger.error(f"Error loading the next block: {e}")
-        return None, None, None
+        return None
 
 
 def get_specific_block_details(cur, block_height):
-    # Similar logic to load_next_block but for a specific height
     try:
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblockhash", str(block_height)]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        if p.returncode != 0:
-            logger.error(f"Error getting block hash for height {block_height}: {errors}")
-            return None, None, None
-
-        block_hash = output.strip()
-        command = [MARSCOIN_EXEC_PATH, "-datadir=" + MARSCOIN_CONF_PATH, "getblock", block_hash]
-        p = Popen(command, stdout=PIPE, stderr=PIPE, encoding='utf8')
-        output, errors = p.communicate()
-        
-        if p.returncode != 0:
-            logger.error(f"Error getting details for block hash {block_hash}: {errors}")
-            return None, None, None
-
-        block_details = json.loads(output)
-        mined_date = datetime.fromtimestamp(block_details['time'])
-
-        return block_details['height'], block_details['hash'], mined_date
-
+        return block_at(block_height)
     except Exception as e:
         logger.error(f"Error loading block {block_height}: {e}")
-        return None, None, None
+        return None
 
 
-def record_block_processed(cur, db, block, block_hash, mined):
+def utc_datetime(unix_time):
+    """A Unix time as naive UTC, as the website stores times."""
+    return datetime.fromtimestamp(unix_time, tz=timezone.utc).replace(tzinfo=None)
+
+
+# The website decides a proposal only once votes up to its closing time are
+# final: the tracker has processed a block whose median time is past it, and
+# TRACKER_SETTLE_BLOCKS more blocks after that one (tracker_state below).
+TRACKER_SETTLE_BLOCKS = env_number('TRACKER_SETTLE_BLOCKS', 3)
+
+TRACKER_STATE_UPSERT = """
+    INSERT INTO tracker_state (id, height, block_hash, block_time, median_time, settled_height, settled_median_time, updated_at)
+    VALUES (1, %s, %s, %s, %s, %s, %s, NOW())
+    ON DUPLICATE KEY UPDATE height = VALUES(height), block_hash = VALUES(block_hash), block_time = VALUES(block_time),
+        median_time = VALUES(median_time), settled_height = VALUES(settled_height),
+        settled_median_time = VALUES(settled_median_time), updated_at = NOW();
+    """
+
+
+def record_tracker_state(cur, block):
+    """
+    Tells the website how far the tracker has read the chain: the block just
+    processed and the median time of the block TRACKER_SETTLE_BLOCKS below
+    it. Every vote whose block's median time is before settled_median_time
+    has been counted, and the block that passed it is buried that deep.
+    (Median times only rise along a chain, so no later block can carry a vote
+    for a window that closed before it.)
+    """
+    settled = block_at(block.height - TRACKER_SETTLE_BLOCKS) if block.height > TRACKER_SETTLE_BLOCKS else None
+    if settled is None:
+        logger.error(f"Tracker state not updated at block {block.height}: block {block.height - TRACKER_SETTLE_BLOCKS} could not be read")
+        return
+    cur.execute(TRACKER_STATE_UPSERT, (
+        block.height, block.hash, utc_datetime(block.time), utc_datetime(block.median_time),
+        settled.height, utc_datetime(settled.median_time),
+    ))
+
+
+def record_block_processed(cur, db, block):
     """
     Records that a block has been processed.
     """
@@ -281,11 +302,12 @@ def record_block_processed(cur, db, block, block_hash, mined):
         VALUES (%s, %s, %s, NOW())
         ON DUPLICATE KEY UPDATE processed_at=NOW();
         """
-        cur.execute(insert_query, (block, block_hash, mined))
+        cur.execute(insert_query, (block.height, block.hash, block.mined))
+        record_tracker_state(cur, block)
         db.commit()
-        logger.info(f"Recorded block {block} as processed.")
+        logger.info(f"Recorded block {block.height} as processed.")
     except Exception as e:
-        logger.error(f"Error recording block {block} as processed: {e}")
+        logger.error(f"Error recording block {block.height} as processed: {e}")
         db.rollback()
 
 
@@ -380,19 +402,168 @@ def mark_application_processed(cur, db, userid):
 
 # IPFS handling
 ##################
+#
+# Records name a JSON document on IPFS. Reading one must never hold up the
+# tracker: anyone can publish a record naming a CID that does not exist, and
+# a gateway waits about a minute before giving up on one. So every fetch has
+# connect and read timeouts and an overall deadline, reads at most
+# IPFS_MAX_BYTES, and a block may spend only so many fetches and seconds on
+# IPFS. Records over that budget are deferred to chain_record_queue and read
+# later (drain_record_queue). Documents are content-addressed: one that is
+# invalid stays invalid, and one that just failed is not asked for again for
+# a while.
+
+IPFS_GATEWAY = 'https://ipfs.marscoin.org/ipfs/'
+IPFS_CONNECT_TIMEOUT = env_number('IPFS_CONNECT_TIMEOUT', 5, float)
+IPFS_READ_TIMEOUT = env_number('IPFS_READ_TIMEOUT', 10, float)
+IPFS_FETCH_SECONDS = env_number('IPFS_FETCH_SECONDS', 15, float)
+IPFS_MAX_BYTES = env_number('IPFS_MAX_BYTES', 64 * 1024)
+IPFS_FETCHES_PER_BLOCK = env_number('IPFS_FETCHES_PER_BLOCK', 20)
+IPFS_SECONDS_PER_BLOCK = env_number('IPFS_SECONDS_PER_BLOCK', 60, float)
+IPFS_MOVE_FETCHES_PER_BLOCK = env_number('IPFS_MOVE_FETCHES_PER_BLOCK', 3)
+IPFS_QUEUE_FETCHES = env_number('IPFS_QUEUE_FETCHES', 10)
+IPFS_QUEUE_SECONDS = env_number('IPFS_QUEUE_SECONDS', 30, float)
+IPFS_FAILED_SECONDS = env_number('IPFS_FAILED_SECONDS', 900, float)
+IPFS_FAILED_CACHE_SIZE = 10000
+
+
+class IpfsUnavailable(Exception):
+    """The document could not be read now (timeout, gateway error). It may be readable later."""
+
+
+class IpfsDeferred(IpfsUnavailable):
+    """The fetch budget of this block (or queue run) is spent; the record is read later."""
+
+
+class FetchBudget:
+    """How many fetches, and seconds of fetching, a block or a queue run may spend on IPFS."""
+
+    def __init__(self, fetches, seconds, move_fetches=None):
+        self.fetches = fetches
+        self.move_fetches = fetches if move_fetches is None else move_fetches
+        self.seconds = seconds
+
+    def spend(self, move=False):
+        if self.fetches <= 0 or self.seconds <= 0 or (move and self.move_fetches <= 0):
+            raise IpfsDeferred("the IPFS budget of this block is spent")
+        self.fetches -= 1
+        if move:
+            self.move_fetches -= 1
+
+    def took(self, seconds):
+        self.seconds -= seconds
+
+
+_fetch_budget = None  # the budget in force; None outside block and queue processing
+_failed_cids = {}  # cid -> (until, invalid): content-addressed, so invalid is for good
+
+
+class fetch_budget:
+    """with fetch_budget(...): IPFS reads inside are limited to that budget."""
+
+    def __init__(self, fetches, seconds, move_fetches=None):
+        self.budget = FetchBudget(fetches, seconds, move_fetches)
+
+    def __enter__(self):
+        global _fetch_budget
+        self.outer, _fetch_budget = _fetch_budget, self.budget
+        return self.budget
+
+    def __exit__(self, *exc):
+        global _fetch_budget
+        _fetch_budget = self.outer
+        return False
+
+
+def reset_ipfs_state():
+    """Forgets failed CIDs (for tests, and an operator's console)."""
+    global _fetch_budget
+    _fetch_budget = None
+    _failed_cids.clear()
+
+
+def remember_failed_cid(cid, invalid):
+    if len(_failed_cids) >= IPFS_FAILED_CACHE_SIZE:
+        for key in list(_failed_cids)[:IPFS_FAILED_CACHE_SIZE // 10]:
+            del _failed_cids[key]
+    _failed_cids[cid] = (float('inf') if invalid else time.monotonic() + IPFS_FAILED_SECONDS, invalid)
+
 
 def fetch_ipfs_data(ipfs_hash):
     """
-    Fetches data from an IPFS hash and returns it as a dictionary.
+    The JSON object an IPFS CID names, or None when the document is not a
+    JSON object of at most IPFS_MAX_BYTES. Raises IpfsUnavailable when it
+    cannot be read now.
     """
-    ipfs_url = f"https://ipfs.marscoin.org/ipfs/{ipfs_hash}"
-    response = requests.get(ipfs_url)
-    if response.status_code == 200:
-        return response.json()
-    else:
-        logger.error(f"Failed to fetch IPFS data for hash: {ipfs_hash}")
+    if not CID_PATTERN.match(ipfs_hash or '') or len(ipfs_hash) > 100:
         return None
-    
+    started = time.monotonic()
+    try:
+        response = requests.get(IPFS_GATEWAY + ipfs_hash, stream=True, timeout=(IPFS_CONNECT_TIMEOUT, IPFS_READ_TIMEOUT))
+    except requests.RequestException as e:
+        raise IpfsUnavailable(f"IPFS gateway: {e.__class__.__name__}")
+    try:
+        if response.status_code in (404, 408, 429) or response.status_code >= 500:
+            raise IpfsUnavailable(f"IPFS gateway answered {response.status_code}")
+        if response.status_code != 200:
+            logger.error(f"IPFS document {ipfs_hash} refused by the gateway ({response.status_code})")
+            return None
+        declared = response.headers.get('Content-Length')
+        if declared and declared.isdigit() and int(declared) > IPFS_MAX_BYTES:
+            logger.error(f"IPFS document {ipfs_hash} is larger than {IPFS_MAX_BYTES} bytes")
+            return None
+        body = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=8192):
+                body.extend(chunk)
+                if len(body) > IPFS_MAX_BYTES:
+                    logger.error(f"IPFS document {ipfs_hash} is larger than {IPFS_MAX_BYTES} bytes")
+                    return None
+                if time.monotonic() - started > IPFS_FETCH_SECONDS:
+                    raise IpfsUnavailable(f"IPFS document took longer than {IPFS_FETCH_SECONDS:g} s")
+        except requests.RequestException as e:
+            raise IpfsUnavailable(f"IPFS gateway: {e.__class__.__name__}")
+    finally:
+        response.close()
+    try:
+        document = json.loads(bytes(body).decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        logger.error(f"IPFS document {ipfs_hash} is not JSON")
+        return None
+    if not isinstance(document, dict):
+        logger.error(f"IPFS document {ipfs_hash} is not a JSON object")
+        return None
+    return document
+
+
+def ipfs_document(cid, move=False):
+    """
+    The document a record names, read within the budget in force, or None
+    when it is invalid or (for now) unreadable. Raises IpfsDeferred when the
+    budget is spent; the caller defers the record. `move` marks a move
+    request, which comes from an address no account knows yet and so has a
+    smaller share of the budget.
+    """
+    failed = _failed_cids.get(cid)
+    if failed and failed[0] > time.monotonic():
+        logger.warning(f"IPFS document {cid} not read again: it {'is invalid' if failed[1] else 'failed recently'}")
+        return None
+    if _fetch_budget is not None:
+        _fetch_budget.spend(move)
+    started = time.monotonic()
+    try:
+        document = fetch_ipfs_data(cid)
+    except IpfsUnavailable as e:
+        remember_failed_cid(cid, invalid=False)
+        logger.error(f"IPFS document {cid} could not be read: {e}")
+        return None
+    finally:
+        if _fetch_budget is not None:
+            _fetch_budget.took(time.monotonic() - started)
+    if document is None:
+        remember_failed_cid(cid, invalid=True)
+    return document
+
 
 def update_or_insert_applicant(cur, db, addr, application_data, userid):
     """
@@ -612,7 +783,7 @@ def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockd
     if not is_civic_address_of(cur, userid, addr):
         logger.warning(f"Signed post {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
         return
-    ipfs_data = fetch_ipfs_data(body)
+    ipfs_data = ipfs_document(body)
 
     # If the IPFS fetch is unsuccessful or the 'post' field is missing, log an error and skip caching
     if not ipfs_data or 'data' not in ipfs_data or 'post' not in ipfs_data['data']:
@@ -777,7 +948,7 @@ def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height,
 
 def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockdate, block_hash):
     embedded_link = f"https://ipfs.marscoin.org/ipfs/{body}"
-    ipfs_data = fetch_ipfs_data(body)
+    ipfs_data = ipfs_document(body)
 
     # Check if IPFS data was successfully fetched
     if not ipfs_data or 'data' not in ipfs_data or 'message' not in ipfs_data['data']:
@@ -854,6 +1025,9 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     if not is_civic_address_of(cur, userid, addr):
         logger.warning(f"Application {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
         return
+    # The document is read before anything is written, so that a record
+    # deferred for want of IPFS time leaves nothing behind.
+    edata = ipfs_document(body)
     embedded_link = "https://ipfs.marscoin.org/ipfs/" + body
     message = "General Application"
     insert_query = """
@@ -867,9 +1041,6 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
         cur.execute(insert_query, (addr, userid, head, message, embedded_link, txid, height, blockdate))
         db.commit()
         logger.info("Successfully cached application for user: %s", userid)
-        logger.info("Processing embedded link data...")
-        edata = fetch_ipfs_data(body)
-        logger.info("IPFS json data fetched...")
         update_or_insert_applicant(cur, db, addr, edata, userid)
         update_population_count(cur, db, height, head)
         logger.info("User application data stored in citizen cache table...")
@@ -1035,7 +1206,7 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         return
     try:
         embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
-        ipfs_data = fetch_ipfs_data(body)
+        ipfs_data = ipfs_document(body)
         
         if not ipfs_data or 'data' not in ipfs_data:
             logger.error(f"IPFS data not accessible for hash: {body}. Skipping caching voting proposal.")
@@ -1145,6 +1316,8 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
 
         logger.info(f"Successfully processed voting proposal and associated forum thread for txid: {txid}")
 
+    except IpfsUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Unexpected error while processing voting proposal: {e}")
         db.rollback()
@@ -1338,6 +1511,28 @@ def move_destination_problem(cur, new, subject):
     return None
 
 
+def could_be_move_destination(cur, address):
+    """
+    Whether a move request sent from this address could be valid, judged
+    before its record is read: the address could be the `new` of a move (see
+    move_destination_problem), or it already is the civic address of an
+    account moved in the database first (the idempotent case).
+    """
+    if not message_signature.is_marscoin_address(address) or is_retired_address(cur, address):
+        return False
+    cur.execute("SELECT 1 FROM hd_wallet WHERE public_addr = %s LIMIT 1", (address,))
+    if cur.fetchone():
+        return False
+    owners = address_owners(cur, address)
+    if not owners:
+        return True
+    cur.execute(
+        "SELECT 1 FROM civic_wallet_migrations WHERE new_address = %s AND status = 'confirmed' AND migration_txid IS NULL LIMIT 1",
+        (address,),
+    )
+    return len(owners) == 1 and cur.fetchone() is not None
+
+
 def retired_for_someone_else(cur, address, subject):
     """True when the address was retired, or moved away from, as the address of an account other than subject."""
     for query in (
@@ -1401,10 +1596,14 @@ def examine_move_request(cur, cid, transaction):
     """
     if not CID_PATTERN.match(cid or '') or len(cid) > 100:
         return None, "its reference is not an IPFS CID"
-    try:
-        document = fetch_ipfs_data(cid)
-    except Exception as e:
-        return None, f"the record on IPFS could not be read ({e})"
+    # Checked before the record is read: anyone can send MV_ records naming
+    # any CID, from addresses no account knows, so reading them is limited.
+    signers = record_author.signer_addresses(transaction, get_tx_details)
+    if not any(could_be_move_destination(cur, signer) for signer in signers):
+        return None, "it was not sent from an address that could become a civic address"
+    document = ipfs_document(cid, move=True)
+    if document is None:
+        return None, "the record on IPFS could not be read"
     request, reason = parse_move_request(document)
     if reason:
         return None, reason
@@ -1747,20 +1946,23 @@ def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdat
 
 def process_block_transactions(db, cur, block_hash, height, mined):
     """
-    Process transactions for a given block hash.
+    Process transactions for a given block hash. The block's IPFS reads are
+    limited (IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK); records over
+    that budget are deferred to chain_record_queue.
     """
     block_transactions = get_txs(block_hash)
-    for tx in block_transactions or []:
-        transaction = get_tx_details(tx)
-        if not transaction:
-            continue
-        try:
-            process_transaction(cur, db, transaction, height, mined, block_hash)
-        except MySQLdb.Error:
-            raise  # the main loop reconnects and processes this block again
-        except Exception as e:
-            # One unreadable transaction must not hold up every later block.
-            logger.error(f"Skipping transaction {tx} in block {height}: {e}")
+    with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
+        for tx in block_transactions or []:
+            transaction = get_tx_details(tx)
+            if not transaction:
+                continue
+            try:
+                process_transaction(cur, db, transaction, height, mined, block_hash)
+            except MySQLdb.Error:
+                raise  # the main loop reconnects and processes this block again
+            except Exception as e:
+                # One unreadable transaction must not hold up every later block.
+                logger.error(f"Skipping transaction {tx} in block {height}: {e}")
     try:
         settle_move_requests(cur, db, height, mined)
     except MySQLdb.Error:
@@ -1769,52 +1971,59 @@ def process_block_transactions(db, cur, block_hash, height, mined):
         logger.error(f"Settling civic move requests at block {height} failed: {e}")
 
 
-def process_transaction(cur, db, transaction, height, mined, block_hash):
-    """
-    Process a single transaction, checking for OP_RETURN and other criteria.
-    """
-    logger.info(f"Processing transaction: {transaction['txid'][:8]} Block: {height}")
-    vins = transaction['vin']
-    coinbase = vins[0].get('coinbase')
-    addr = vins[0].get('addr')
-
-    if coinbase is not None:
-        #logger.info("Miner transaction. Ignoring...")
-        return
-    
-    # Initialize variables to find the vout with the max value that's not OP_RETURN
-    # We assume max output is owner of transaction
+def transaction_record(transaction):
+    """(the readable OP_RETURN text or None, the largest non-data output's address or None)."""
     max_value = 0
     owner_address = None
-    plain = None 
+    plain = None
     for vo in transaction['vout']:
         script = vo['scriptPubKey']
         if "OP_RETURN" in script['asm']:
-            logging.info("We found a notarized transaction")
             # Other applications also write data outputs; anything that is
             # not readable text is simply not a Republic record.
             try:
                 data = script['asm'].split(" ")[1]
                 plain = bytearray.fromhex(data).decode()
-                logging.info("Decoded message: %s", plain)
             except (IndexError, ValueError):
                 plain = None
-        else:
-            print("No OPRETURN")
-            # Check if this output has the highest value so far and capture the address
-            if vo['value'] > max_value:
-                max_value = vo['value']
-                # Extract the address from this output, if available
-                # Marscoin v28+ uses 'address' (singular), older versions use 'addresses' (plural)
-                addresses = script.get('addresses', [])
-                single_addr = script.get('address', None)
-                owner_address = addresses[0] if addresses else single_addr
-    
-    if plain and plain.startswith("MV_"):
+        elif vo['value'] > max_value:
+            # Marscoin v28+ uses 'address' (singular), older versions use 'addresses' (plural)
+            max_value = vo['value']
+            addresses = script.get('addresses', [])
+            owner_address = addresses[0] if addresses else script.get('address', None)
+    return plain, owner_address
+
+
+def process_transaction(cur, db, transaction, height, mined, block_hash, queued=False):
+    """
+    Process a single transaction, checking for OP_RETURN and other criteria.
+
+    A record whose IPFS document cannot be read within the block's budget is
+    deferred to chain_record_queue, unless it comes from that queue
+    (`queued`): then the exception reaches drain_record_queue.
+    """
+    vins = transaction['vin']
+    if vins[0].get('coinbase') is not None:
+        return
+    plain, owner_address = transaction_record(transaction)
+    if not plain:
+        return
+    logger.info(f"Processing record {plain[:3]} in transaction {transaction['txid'][:8]}, block {height}")
+    try:
+        return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash)
+    except IpfsDeferred as e:
+        if queued:
+            raise
+        db.rollback()
+        enqueue_record(cur, db, transaction['txid'], height, block_hash, plain, 'deferred', str(e))
+
+
+def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash):
+    if plain.startswith("MV_"):
         # A move request is sent from the NEW address, which acts for no
         # account yet; process_move_request checks its sender itself.
         return process_move_request(cur, db, plain[3:], transaction, height, mined)
-    if plain and owner_address:
+    if owner_address:
         # A record belongs to the address that signed the transaction, not to
         # an address that merely receives coins from it.
         retired = []
@@ -1836,17 +2045,82 @@ def process_transaction(cur, db, transaction, height, mined, block_hash):
             logger.info(f"Record in {transaction['txid'][:8]} credited to its signer {author}, not to {owner_address}")
         logger.info(f"Transaction initiated by: {author}")
         return analyze_embedded_data(cur, db, plain, author, transaction['txid'], height, mined, block_hash)
-    if plain:
-        logger.info("Anonymous data discovered...analyzing...")
-        return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash)
-    else:
-        logger.info("Unable to determine transaction initiator.")
+    logger.info("Anonymous data discovered...analyzing...")
+    return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash)
+
+
+# Records waiting for their IPFS document
+##################
+#
+# chain_record_queue holds records whose document could not be read when
+# their block was processed. drain_record_queue reads them later, within a
+# budget of its own, records of accounts before move requests (which anyone
+# can send). A record is processed as it would have been at its block, but
+# against the registry as it is when it is read.
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+def enqueue_record(cur, db, txid, height, block_hash, record, reason, error):
+    cur.execute(
+        "INSERT IGNORE INTO chain_record_queue (txid, height, block_hash, record, reason, attempts, next_attempt_at, last_error, status, created_at, updated_at) "
+        "VALUES (%s, %s, %s, %s, %s, 0, %s, %s, 'pending', NOW(), NOW())",
+        (txid, height, block_hash, record[:100], reason, utc_now(), error[:255]),
+    )
+    db.commit()
+    logger.warning(f"Record {record[:3]} in {txid} (block {height}) queued: {error}")
+
+
+def finish_queued_record(cur, db, row, status, error=None):
+    cur.execute(
+        "UPDATE chain_record_queue SET status = %s, attempts = attempts + 1, last_error = %s, updated_at = NOW() WHERE id = %s",
+        (status, (error or '')[:255] or None, row['id']),
+    )
+    db.commit()
+
+
+def process_queued_record(cur, db, row):
+    transaction = get_tx_details(row['txid'])
+    header = node("getblockheader", row['block_hash'])
+    if not transaction or not isinstance(header, dict):
+        logger.error(f"Queued record {row['txid']} not read: the node did not answer")
         return
+    if header.get('confirmations', 0) < 1:
+        finish_queued_record(cur, db, row, 'dropped', 'its block is no longer on the chain')
+        return
+    process_transaction(cur, db, transaction, row['height'], datetime.fromtimestamp(header['time']), row['block_hash'], queued=True)
+    finish_queued_record(cur, db, row, 'done')
+    logger.info(f"Queued record {row['record'][:3]} in {row['txid']} processed")
+
+
+def drain_record_queue(cur, db, fetches=None, seconds=None):
+    """Processes deferred records whose time has come, within a budget."""
+    fetches = IPFS_QUEUE_FETCHES if fetches is None else fetches
+    seconds = IPFS_QUEUE_SECONDS if seconds is None else seconds
+    cur.execute(
+        "SELECT id, txid, height, block_hash, record, attempts FROM chain_record_queue "
+        "WHERE status = 'pending' AND next_attempt_at <= %s ORDER BY (SUBSTR(record, 1, 3) = 'MV_'), height, id LIMIT %s",
+        (utc_now(), max(fetches, 1) * 2),
+    )
+    rows = cur.fetchall()
+    with fetch_budget(fetches, seconds, fetches):
+        for row in rows:
+            try:
+                process_queued_record(cur, db, row)
+            except IpfsDeferred:
+                db.rollback()
+                return  # the budget is spent; the rest waits for the next run
+            except MySQLdb.Error:
+                raise
+            except Exception as e:
+                db.rollback()
+                logger.error(f"Queued record {row['txid']} failed: {e}")
+                finish_queued_record(cur, db, row, 'failed', str(e))
 
 
 def main_loop():
     logger.info("Starting...")
-    current_height = get_current_block()  # Get the current network height
     db, cur = db_connect()
     if not db or not cur:  # Check if initial connection failed
         logger.critical("Initial database connection failed. Exiting.")
@@ -1859,21 +2133,22 @@ def main_loop():
         try:
             if specific_block_height:
                 # Process the specific block
-                height, block_hash, mined = get_specific_block_details(cur, specific_block_height)
-                if height and block_hash and mined:
-                    logger.info(f"Processing specified block -> Height: {height}, Hash: {block_hash[:8]}, Mined: {mined}")
-                    process_block_transactions(db, cur, block_hash, height, mined)
-                    record_block_processed(cur, db, height, block_hash, mined)
+                block = get_specific_block_details(cur, specific_block_height)
+                if block:
+                    logger.info(f"Processing specified block -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
+                    process_block_transactions(db, cur, block.hash, block.height, block.mined)
+                    record_block_processed(cur, db, block)
                     break  # Exit after processing the specific block
             else:
                 # Continue with the next block processing
-                height, block_hash, mined = load_next_block(cur)
-                if height and block_hash and mined:
-                    progress = (height / current_height) * 100 if current_height else 0
-                    logger.info(f"Next block to process -> Height: {height}, Hash: {block_hash[:8]}, Mined: {mined}. Progress: {progress:.2f}%")
-                    process_block_transactions(db, cur, block_hash, height, mined)
-                    record_block_processed(cur, db, height, block_hash, mined)
+                block = load_next_block(cur)
+                if block:
+                    logger.info(f"Next block to process -> Height: {block.height}, Hash: {block.hash[:8]}, Mined: {block.mined}")
+                    process_block_transactions(db, cur, block.hash, block.height, block.mined)
+                    record_block_processed(cur, db, block)
+                    drain_record_queue(cur, db)
                 else:
+                    drain_record_queue(cur, db)
                     logger.info("Waiting for next block...")
                     time.sleep(30)  # Delay if there's no new block to process
         except MySQLdb.Error as e:

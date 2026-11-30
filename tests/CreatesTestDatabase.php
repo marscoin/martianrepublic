@@ -141,6 +141,26 @@ trait CreatesTestDatabase
 
         // Tier challenges (read by ProposalService::syncPhases).
         (require database_path('migrations/2026_03_27_000002_create_proposal_challenges_tables.php'))->up();
+
+        // The chain tracker's progress (read by ProposalService::syncPhases
+        // before it decides a proposal). By default it has read the chain
+        // past every voting window in the tests; trackerSettledAt() moves it.
+        (require database_path('migrations/2026_11_30_000022_create_tracker_state_table.php'))->up();
+        $this->trackerSettledAt('2100-01-01 00:00:00');
+    }
+
+    /** Sets how far the chain tracker has counted votes (tracker_state.settled_median_time, UTC). */
+    protected function trackerSettledAt(?string $settledMedianTime): void
+    {
+        \Illuminate\Support\Facades\DB::table('tracker_state')->updateOrInsert(['id' => 1], [
+            'height' => 1000000,
+            'block_hash' => str_repeat('0', 64),
+            'block_time' => $settledMedianTime ?? '2026-01-01 00:00:00',
+            'median_time' => $settledMedianTime ?? '2026-01-01 00:00:00',
+            'settled_height' => 999997,
+            'settled_median_time' => $settledMedianTime,
+            'updated_at' => now(),
+        ]);
     }
 
     protected function createBallotTable($schema = null): void
