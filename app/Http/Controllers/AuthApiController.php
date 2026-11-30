@@ -39,6 +39,10 @@ class AuthApiController extends Controller
         if ($timestamp < (time() - 600)) {
             return $this->fastcode(408, 'request timed out');
         }
+        // Nor from the future: a code is stamped when the page shows it.
+        if ($timestamp > (time() + 60)) {
+            return $this->fastcode(400, 'bad request');
+        }
 
         // The wallet must sign exactly this canonical, domain-bound message,
         // built from the request's own query values (t is the hex string as
@@ -58,18 +62,30 @@ class AuthApiController extends Controller
 
         $session = MSession::where('sid', $session_string)->first();
 
-        if ($session && in_array($challenge, explode(',', $session->v), true)) {
-            $marscoinECDSA = new MarscoinECDSA;
-            if ($marscoinECDSA->checkSignatureForMessage($address, $sig, $msg)) {
-                $session->s = $address;
+        // A code expires a few minutes after the page showed it, and is
+        // signed once: a signed code is not signed again by anyone else.
+        if ($session && $session->acceptsSignature() && in_array($challenge, explode(',', (string) $session->v), true)) {
+            try {
+                $valid = is_string($address) && is_string($sig)
+                    && (new MarscoinECDSA)->checkSignatureForMessage($address, $sig, $msg);
+            } catch (\Throwable) {
+                $valid = false;
+            }
+            if ($valid) {
                 // Single-use: consume the challenge so a captured request
                 // cannot be replayed within the freshness window.
                 $remaining = array_values(array_filter(
-                    explode(',', $session->v),
+                    explode(',', (string) $session->v),
                     fn ($c) => $c !== $challenge
                 ));
-                $session->v = implode(',', $remaining);
-                $session->save();
+                $signed = MSession::where('sid', $session->sid)->whereNull('s')->update([
+                    's' => $address,
+                    'signed_at' => now(),
+                    'v' => implode(',', $remaining),
+                ]);
+                if ($signed !== 1) {
+                    return $this->fastcode(409, 'already signed');
+                }
 
                 return $this->fastcode(200, 'successfully authenticated');
             } else {
@@ -80,85 +96,82 @@ class AuthApiController extends Controller
         }
     }
 
+    /**
+     * Polled by the login page: has the app signed this browser's code?
+     * Only the browser session that asked for the code learns the answer.
+     */
     public function checkAuth(Request $request)
     {
-        $session_string = (string) $request->query('sid');
-        $session = MSession::where('sid', $session_string)->first();
+        $query = $request->query('sid');
+        $session = MSession::boundToThisBrowser(is_string($query) && $query !== '' ? $query : null);
 
-        $authenticated = (! is_null($session) && ! empty($session->s)) ? true : false;
-
-        // Attack probes send invalid UTF-8 in ?sid= (e.g. %EF%BF%BD injection
-        // payloads). Reflecting that back through json_encode throws
-        // InvalidArgumentException (500). Such a sid never matches a session
-        // anyway, so blank it rather than echo malformed bytes.
-        if (! mb_check_encoding($session_string, 'UTF-8')) {
-            $session_string = '';
-        }
-
-        return response()->json(['sid' => $session_string, 'authenticated' => $authenticated]);
+        return response()->json([
+            'sid' => $session ? $session->sid : '',
+            'authenticated' => $session !== null && $session->readyForBrowser(),
+        ]);
     }
 
+    /**
+     * Last step of the QR sign-in, in the browser that showed the code. The
+     * code is bound to this browser session, used once, and only shortly
+     * after the app signed it. The account is the one whose civic wallet
+     * is the signing address.
+     */
     public function wauth(Request $request)
     {
-        Log::debug('MarsAuth');
-        $sid = $request->query('sid');
-        Log::debug('MarsAuth');
-
-        if (! empty($sid)) {
-            $mars_session = MSession::where('sid', $sid)->first(); // Retrieve the session using Eloquent
-
-            if ($mars_session && ! is_null($mars_session->s) && ! empty($mars_session->s)) {
-                if (CivicMove::addressMovedAway($mars_session->s)) {
-                    return redirect('/login')->withErrors('This civic address has moved to a new wallet.');
-                }
-                if (RetiredAddress::where('address', $mars_session->s)->exists()) {
-                    return redirect('/login')->withErrors('This address has been retired and can no longer sign in.');
-                }
-
-                // Attempt to retrieve a user via the public address
-                $citizen = Citizen::where('public_address', $mars_session->s)->first();
-
-                if ($citizen) {
-                    // If a citizen record exists, retrieve the associated user
-                    $user = User::find($citizen->userid);
-                } else {
-                    // The new address of an open move request must not become
-                    // another account, or the move could never apply.
-                    if (CivicMoveRequest::awaitedAddress($mars_session->s)) {
-                        return redirect('/login')->withErrors('This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.');
-                    }
-                    // Create a new user and citizen if no citizen record exists
-                    $user = User::create([
-                        'email' => $mars_session->s.'@martianrepublic.org',
-                        'password' => Hash::make(Str::random(16)), // Generate a random password
-                    ]);
-
-                    $citizen = new Citizen([
-                        'userid' => $user->id,
-                        'firstname' => 'Unknown', // Set default or use input
-                        'lastname' => 'Uknown',
-                        'public_address' => $mars_session->s,
-                    ]);
-
-                    $citizen->save();
-                }
-
-                Auth::login($user); // Authenticate the user
-                // Signed by the civic key in the app: no authenticator code
-                // on top (see TwoFactorSession).
-                TwoFactorSession::markPassed(TwoFactorSession::BY_APP_SIGNATURE);
-                session()->save(); // Ensure the session is saved immediately
-
-                Log::debug('User authenticated immediately after login: '.(Auth::check() ? 'true' : 'false'));
-
-                return redirect('/wallet/dashboard');
-            }
-
-            return redirect('/login')->withErrors('Could not find User.');
-        } else {
-            // Handle invalid or expired SID
-            return redirect('/login')->withErrors('Your session has expired or is invalid.');
+        $query = $request->query('sid');
+        $session = MSession::boundToThisBrowser(is_string($query) && $query !== '' ? $query : null);
+        if (! $session || ! $session->readyForBrowser()) {
+            return redirect('/login')->withErrors('This sign-in code has expired or was shown in another browser. Please scan a new code.');
         }
+
+        // Single use: only the request that deletes the signed code signs in.
+        $address = (string) $session->s;
+        if (MSession::where('sid', $session->sid)->where('s', $address)->delete() !== 1) {
+            return redirect('/login')->withErrors('This sign-in code has already been used. Please scan a new code.');
+        }
+        session()->forget(MSession::SESSION_KEY);
+
+        if (CivicMove::addressMovedAway($address)) {
+            return redirect('/login')->withErrors('This civic address has moved to a new wallet.');
+        }
+        if (RetiredAddress::where('address', $address)->exists()) {
+            return redirect('/login')->withErrors('This address has been retired and can no longer sign in.');
+        }
+
+        $wallet = CivicWallet::where('public_addr', $address)->first();
+        if ($wallet) {
+            $user = $wallet->user;
+        } else {
+            // The new address of an open move request must not become
+            // another account, or the move could never apply.
+            if (CivicMoveRequest::awaitedAddress($address)) {
+                return redirect('/login')->withErrors('This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.');
+            }
+            $user = $this->accountForNewAddress($address);
+        }
+
+        if (! $user) {
+            Log::warning('QR sign-in: a civic wallet without an account', ['wallet' => $wallet?->id]);
+
+            return redirect('/login')->withErrors('Could not find the account for this address.');
+        }
+        if ($user->status === 'inactive') {
+            return redirect('/login')->withErrors('This account is not active.');
+        }
+
+        // The wallet pages need a profile; an app sign-in needs no
+        // authenticator set-up (see TwoFactorSession).
+        if (! Profile::where('userid', $user->id)->exists()) {
+            Profile::create(['userid' => $user->id, 'wallet_open' => 0, 'civic_wallet_open' => 0, 'has_application' => 0]);
+        }
+
+        Auth::login($user);
+        // Signed by the civic key in the app: no authenticator code on top.
+        TwoFactorSession::markPassed(TwoFactorSession::BY_APP_SIGNATURE);
+        session()->save();
+
+        return redirect('/wallet/dashboard');
     }
 
     public function token(Request $request)
@@ -213,48 +226,10 @@ class AuthApiController extends Controller
                 if (CivicMoveRequest::awaitedAddress($publicAddress)) {
                     return response()->json(['error' => 'This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.'], 403);
                 }
-                // Wallet not found, create a new user without a wallet
-                $user = User::where('email', $publicAddress.'@martianrepublic.org')->first();
-                if (! $user) {
-                    $user = User::create([
-                        'fullname' => 'UserWithoutWallet', // Or any other default or generated name
-                        'email' => $publicAddress.'@martianrepublic.org',
-                        'password' => Hash::make(Str::random(10)), // Random password
-                    ]);
-                    Log::debug('..created user');
-                }
-                $profile = Profile::where('userid', $user->id)->first();
-                if (! $profile) {
-                    $profile = Profile::create([
-                        'userid' => $user->id,
-                        'wallet_open' => 0,
-                        'civic_wallet_open' => 0,
-                        'has_application' => 0,
-                    ]);
-                    Log::debug('..created profile');
-                }
-                // create a citcache entry
-                $citcache = Citizen::where('userid', $user->id)->first();
-                if (! $citcache) {
-                    $citizen = Citizen::create([
-                        'userid' => $user->id,
-                        'public_address' => $publicAddress,
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-                    Log::debug('..created citizen cache');
-                }
-                // register civic wallet for the new user
-                $wallet = CivicWallet::create([
-                    'user_id' => $user->id,
-                    'wallet_type' => 'MARS',
-                    'backup' => 0,
-                    'encrypted_seed' => '',
-                    'public_addr' => $publicAddress,
-                    'created_at' => now(),
-                    'opened_at' => now(),
-                ]);
-                Log::debug('..created civic wallet');
+                $user = $this->accountForNewAddress($publicAddress);
+            }
+            if (! $user) {
+                return response()->json(['error' => 'Could not find the account for this address.'], 403);
             }
             if ($user->status == 'inactive') {
                 return response()->json(['token' => 'inactive']);
@@ -266,6 +241,58 @@ class AuthApiController extends Controller
         } else {
             return response()->json(['message' => 'couldnt verify message'], 406);
         }
+    }
+
+    /**
+     * The account for an address that has no civic wallet yet, created on
+     * its first signed sign-in (the app's token, or the QR code).
+     */
+    private function accountForNewAddress(string $publicAddress): User
+    {
+        // Wallet not found, create a new user without a wallet
+        $user = User::where('email', $publicAddress.'@martianrepublic.org')->first();
+        if (! $user) {
+            $user = User::create([
+                'fullname' => 'UserWithoutWallet', // Or any other default or generated name
+                'email' => $publicAddress.'@martianrepublic.org',
+                'password' => Hash::make(Str::random(10)), // Random password
+            ]);
+            Log::debug('..created user');
+        }
+        $profile = Profile::where('userid', $user->id)->first();
+        if (! $profile) {
+            $profile = Profile::create([
+                'userid' => $user->id,
+                'wallet_open' => 0,
+                'civic_wallet_open' => 0,
+                'has_application' => 0,
+            ]);
+            Log::debug('..created profile');
+        }
+        // create a citcache entry
+        $citcache = Citizen::where('userid', $user->id)->first();
+        if (! $citcache) {
+            $citizen = Citizen::create([
+                'userid' => $user->id,
+                'public_address' => $publicAddress,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            Log::debug('..created citizen cache');
+        }
+        // register civic wallet for the new user
+        $wallet = CivicWallet::create([
+            'user_id' => $user->id,
+            'wallet_type' => 'MARS',
+            'backup' => 0,
+            'encrypted_seed' => '',
+            'public_addr' => $publicAddress,
+            'created_at' => now(),
+            'opened_at' => now(),
+        ]);
+        Log::debug('..created civic wallet');
+
+        return $user;
     }
 
     private function fastcode($status, $message)

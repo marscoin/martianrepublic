@@ -226,11 +226,12 @@
       const checkAuthStatus = () => {
         if (!currentSid) return;
 
-        fetch(`/api/checkauth?sid=${currentSid}`)
+        // The code is bound to this browser's session; no sid in the URL.
+        fetch('/api/checkauth', { credentials: 'same-origin' })
           .then(response => response.json())
           .then(data => {
             if (data.authenticated) {
-              window.location.href = `/api/wauth?sid=${currentSid}`;
+              window.location.href = '/api/wauth';
             }
           })
           .catch(error => console.error('Error checking authentication status:', error));

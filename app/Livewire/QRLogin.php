@@ -5,11 +5,15 @@ namespace App\Livewire;
 use App\Models\MSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class QRLogin extends Component
 {
+    // Shown to the page; the sign-in itself only trusts the sid kept in the
+    // browser session (MSession::forThisBrowser), never one sent back.
+    #[Locked]
     public $sid = null;
 
     public $qrCode = '';
@@ -24,14 +28,10 @@ class QRLogin extends Component
     public function generateQRCode()
     {
         if (! Auth::check()) {
-            // Attempt to retrieve or generate a session ID and challenge
-            $session = MSession::firstOrCreate(
-                ['sid' => $this->sid],
-                ['sid' => now()->timestamp.'_'.bin2hex(random_bytes(10)), 'v' => '']
-            );
+            $session = MSession::forThisBrowser();
 
             $challenge = bin2hex(random_bytes(10)).'_'.time();
-            $clist = array_filter(explode(',', $session->v));
+            $clist = array_filter(explode(',', (string) $session->v));
             array_push($clist, $challenge);
             if (count($clist) > 4) {
                 $clist = array_slice($clist, -4);
@@ -50,7 +50,6 @@ class QRLogin extends Component
                 Log::error('QR Code generation failed', ['error' => $e->getMessage()]);
                 $this->qrCodeImage = '';
             }
-            Log::debug('QR Code generated', ['sid' => $this->sid]);
             $this->dispatch('sidUpdated', ['sid' => $this->sid]);
         }
     }

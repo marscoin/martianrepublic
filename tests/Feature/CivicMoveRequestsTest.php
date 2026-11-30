@@ -38,6 +38,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2025_01_26_202544_create_personal_access_tokens_table.php',
         '2025_01_26_202544_create_mars_sessions_table.php',
         '2026_11_20_000001_add_s_to_mars_sessions_table.php',
+        '2026_11_30_000005_add_expiry_to_mars_sessions_table.php',
         '2026_03_31_000001_create_civic_wallet_migrations_table.php',
         '2026_11_30_000001_create_civic_moves_table.php',
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
@@ -403,8 +404,9 @@ test('the new address of an open move cannot become an account of its own on sig
     Carbon::setTestNow();
 
     $signIn()->assertStatus(403)->assertJsonPath('error', fn ($error) => str_contains($error, 'waiting for a civic identity move'));
-    MSession::create(['sid' => 'sid-awaited', 'v' => '', 's' => $key->getAddress()]);
-    $this->get('/api/wauth?sid=sid-awaited')->assertRedirect('/login');
+    (new MSession)->forceFill(['sid' => 'sid-awaited', 'v' => '', 's' => $key->getAddress(), 'created_at' => now(), 'signed_at' => now()])->save();
+    $this->withSession([MSession::SESSION_KEY => 'sid-awaited'])->get('/api/wauth')->assertRedirect('/login');
+    expect(session('errors')->first())->toBe('This address is waiting for a civic identity move to be approved. Sign in with your current civic wallet until then.');
     expect(User::count())->toBe($users);
     expect(CivicWallet::where('public_addr', $key->getAddress())->exists())->toBeFalse();
 

@@ -1,18 +1,6 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Access to an undefined property App\\Models\\CivicWallet\:\:\$user\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/AuthApiController.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\MSession\:\:\$s\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Controllers/AuthApiController.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Contracts\\View\\View\:\:\$balance\.$#'
 			identifier: property.notFound
 			count: 5

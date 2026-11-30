@@ -27,6 +27,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2025_01_26_202544_create_personal_access_tokens_table.php',
         '2025_01_26_202544_create_mars_sessions_table.php',
         '2026_11_20_000001_add_s_to_mars_sessions_table.php',
+        '2026_11_30_000005_add_expiry_to_mars_sessions_table.php',
         '2026_03_31_000001_create_civic_wallet_migrations_table.php',
         '2026_11_30_000001_create_civic_moves_table.php',
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
@@ -469,9 +470,10 @@ test('the browser sign-in refuses an address the account moved away from', funct
     [, $token] = openMove($this, $who);
     $this->post("/civic/move/{$token}/confirm")->assertOk();
     $users = User::count();
-    MSession::create(['sid' => 'sid-1', 'v' => '', 's' => $who['address']]);
+    (new MSession)->forceFill(['sid' => 'sid-1', 'v' => '', 's' => $who['address'], 'created_at' => now(), 'signed_at' => now()])->save();
 
-    $this->get('/api/wauth?sid=sid-1')->assertRedirect('/login');
+    $this->withSession([MSession::SESSION_KEY => 'sid-1'])->get('/api/wauth')->assertRedirect('/login');
+    expect(session('errors')->first())->toBe('This civic address has moved to a new wallet.');
 
     expect(User::count())->toBe($users);
     expect(Citizen::where('public_address', $who['address'])->exists())->toBeFalse();
@@ -487,8 +489,9 @@ test('the app and browser sign-in refuse a retired address', function () {
     $this->postJson('/api/token', ['a' => $who['address'], 't' => $t, 'm' => $message, 's' => $who['key']->signMessage($message, true)])
         ->assertStatus(403)->assertExactJson(['error' => 'This address has been retired and can no longer sign in.']);
 
-    MSession::create(['sid' => 'sid-retired', 'v' => '', 's' => $who['address']]);
-    $this->get('/api/wauth?sid=sid-retired')->assertRedirect('/login');
+    (new MSession)->forceFill(['sid' => 'sid-retired', 'v' => '', 's' => $who['address'], 'created_at' => now(), 'signed_at' => now()])->save();
+    $this->withSession([MSession::SESSION_KEY => 'sid-retired'])->get('/api/wauth')->assertRedirect('/login');
+    expect(session('errors')->first())->toBe('This address has been retired and can no longer sign in.');
 
     expect(User::count())->toBe($users);
     expect($who['user']->tokens()->count())->toBe(0);
