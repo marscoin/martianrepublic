@@ -211,7 +211,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
   <script>
     $(document).ready(function() {
-      let item = localStorage.getItem("key");
+      let item = null;
+      try { item = sessionStorage.getItem("key"); } catch (e) {}
       if (item != null) {
         $(".local").val("true");
       } else {

@@ -133,7 +133,7 @@ window.MarsWallet = (function() {
     // ========================================================================
 
     function bruteForceSign(psbt, inputIndex, mnemonic) {
-        const allMnemonics = JSON.parse(localStorage.getItem('_allMnemonics') || '[]');
+        const allMnemonics = (typeof WalletKey !== 'undefined') ? WalletKey.getAllMnemonics() : [];
         const mnemonicsToTry = [...new Set([mnemonic.trim(), ...allMnemonics])];
         const basePaths = ["m/44'/2'/0'", "m/44'/2'/0'/0'", "m/44'/107'/0'"];
 

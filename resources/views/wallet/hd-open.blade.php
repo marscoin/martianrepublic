@@ -1719,9 +1719,9 @@
                 console.log("Wallet found. Starting HD address discovery...");
                 // Kick off HD address scan in background — then also scan other wallet seeds
                 discoverHDAddresses(unlockedWallet).then(async (result) => {
-                    // Scan additional mnemonics discovered during unlock (stored in localStorage)
+                    // Scan additional mnemonics discovered during unlock (kept for this tab)
                     try {
-                        const storedMnemonics = JSON.parse(localStorage.getItem('_allMnemonics') || '[]');
+                        const storedMnemonics = WalletKey.getAllMnemonics();
                         console.log('Multi-wallet: found', storedMnemonics.length, 'stored mnemonics');
                         
                         for (const otherMnemonic of storedMnemonics) {
@@ -2316,7 +2316,7 @@
 
                         // Brute-force: try ALL schemes × ALL mnemonics
                         let signed = false;
-                        const allMnemonics = JSON.parse(localStorage.getItem('_allMnemonics') || '[]');
+                        const allMnemonics = WalletKey.getAllMnemonics();
                         // Include current mnemonic if not already in the list
                         const mnemonicsToTry = [...new Set([mnemonic.trim(), ...allMnemonics])];
                         const basePaths = ["m/44'/2'/0'", "m/44'/2'/0'/0'", "m/44'/107'/0'"];
@@ -2706,13 +2706,9 @@
         function unlockWallet(user_password, encrypted_seed) {
 
             const hashed = hashPassword(user_password);
-            // Stash hashes for multi-wallet discovery
+            // Stash hashes for multi-wallet discovery (this page only, never stored)
             window._walletHashedPw = hashed;
             window._walletHashedPwLegacy = hashPasswordLegacy(user_password);
-            
-            // Persist password hashes in localStorage for multi-wallet discovery
-            localStorage.setItem('_walletHashedPw', hashed);
-            localStorage.setItem('_walletHashedPwLegacy', hashPasswordLegacy(user_password));
 
 
             const user_wallet = "{{ $public_addr }}"

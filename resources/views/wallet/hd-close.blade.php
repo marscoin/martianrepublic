@@ -77,6 +77,7 @@
         if (typeof WalletKey !== 'undefined') {
             WalletKey.clear();
         }
+        try { sessionStorage.removeItem("key"); sessionStorage.removeItem("_allMnemonics"); } catch (e) {}
         localStorage.removeItem("key");
         localStorage.removeItem("Key");
         localStorage.removeItem("wk_enc");

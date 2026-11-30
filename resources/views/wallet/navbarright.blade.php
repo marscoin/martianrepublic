@@ -78,16 +78,9 @@
   function flushLocalStorage () {
 
 
+      // The unlocked wallet (this tab's sessionStorage) and any copy an
+      // earlier version left in localStorage.
       WalletKey.clear();
-      // handled by WalletKey.clear();
-
-
-      // fallback double check if key exists...
-      if("key" in localStorage)
-      {
-          WalletKey.clear()
-          // handled by WalletKey.clear();
-      }
 
       return
   }

@@ -106,7 +106,8 @@
   <script>
     $(document).ready(function() {
       // Check for local wallet key
-      let item = localStorage.getItem("key");
+      let item = null;
+      try { item = sessionStorage.getItem("key"); } catch (e) {}
       if (item != null && item.split(" ").length === 12) {
         $(".local").val("true");
       } else {

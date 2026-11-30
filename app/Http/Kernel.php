@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Http\Middleware\Authenticate;
+use App\Http\Middleware\ClearWalletStorage;
 use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\EnforceSessionEpoch;
 use App\Http\Middleware\InjectSentryJs;
@@ -65,6 +66,7 @@ class Kernel extends HttpKernel
             EnforceSessionEpoch::class,
             VerifyCsrfToken::class,
             SubstituteBindings::class,
+            ClearWalletStorage::class,
         ],
 
         'api' => [

@@ -112,52 +112,7 @@
     @if(session('warning'))
         toastr.warning({!! json_encode(session('warning')) !!});
     @endif
-
-    // Wallet Key Manager - encrypts mnemonic in localStorage with session token
-    window.WalletKey = (function() {
-        const SESSION_TOKEN = "{{ csrf_token() }}";
-        const STORAGE_KEY = "key";
-        const STORAGE_KEY_ENC = "wk_enc";
-
-        function xorEncrypt(text, key) {
-            let result = '';
-            for (let i = 0; i < text.length; i++) {
-                result += String.fromCharCode(text.charCodeAt(i) ^ key.charCodeAt(i % key.length));
-            }
-            return btoa(result);
-        }
-
-        function xorDecrypt(encoded, key) {
-            try {
-                const text = atob(encoded);
-                let result = '';
-                for (let i = 0; i < text.length; i++) {
-                    result += String.fromCharCode(text.charCodeAt(i) ^ key.charCodeAt(i % key.length));
-                }
-                return result;
-            } catch(e) {
-                return null;
-            }
-        }
-
-        return {
-            set: function(mnemonic) {
-                localStorage.setItem(STORAGE_KEY, mnemonic);
-            },
-            get: function() {
-                // Use plaintext storage (encrypted storage disabled due to
-                // CSRF token rotation causing decryption failures)
-                return localStorage.getItem(STORAGE_KEY);
-            },
-            clear: function() {
-                localStorage.removeItem(STORAGE_KEY);
-                localStorage.removeItem(STORAGE_KEY_ENC);
-            },
-            has: function() {
-                return !!(localStorage.getItem(STORAGE_KEY_ENC) || localStorage.getItem(STORAGE_KEY));
-            }
-        };
-    })();
 </script>
+@include('partials.wallet-key')
 
 <x-ai-helper />

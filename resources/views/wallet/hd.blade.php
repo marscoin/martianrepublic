@@ -2009,9 +2009,6 @@
 
                 if (decrypted) {
                     WalletKey.set(decrypted);
-                    // Persist password hashes for multi-wallet discovery on hd-open page
-                    localStorage.setItem('_walletHashedPw', hashPassword(wallet_password));
-                    localStorage.setItem('_walletHashedPwLegacy', hashPasswordLegacy(wallet_password));
 
                     // Decrypt ALL wallet seeds (same as second unlock path)
                     try {
@@ -2027,7 +2024,7 @@
                             if (!mnem) { try { const d = my_bundle.decrypt(enc, h1, iv); if (d && d.trim().split(' ').length >= 12) mnem = d.trim(); } catch(e) {} }
                             if (mnem && !allMnemonics.includes(mnem)) { allMnemonics.push(mnem); console.log('Multi-wallet: decrypted', w.t, w.a); }
                         }
-                        localStorage.setItem('_allMnemonics', JSON.stringify(allMnemonics));
+                        WalletKey.setAllMnemonics(allMnemonics);
                         console.log('Multi-wallet: stored', allMnemonics.length, 'unique mnemonics');
                     } catch(e) { console.warn('Multi-wallet decrypt failed:', e.message); }
 
@@ -2207,7 +2204,7 @@
                         }
                         
                         // Store all mnemonics for the Bridge page discovery
-                        localStorage.setItem('_allMnemonics', JSON.stringify(allMnemonics));
+                        WalletKey.setAllMnemonics(allMnemonics);
                         console.log('Multi-wallet: stored', allMnemonics.length, 'unique mnemonics');
                     } catch(e) {
                         console.warn('Multi-wallet decrypt failed:', e.message);
@@ -2276,11 +2273,6 @@
 
                 localStorage.clear();
                 WalletKey.clear();
-
-
-                // fallback double check if key exists...
-                if ("key" in localStorage)
-                    localStorage.clear()
 
                 return
             }
