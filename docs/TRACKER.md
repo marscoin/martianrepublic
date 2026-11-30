@@ -2,7 +2,7 @@
 
 The tracker (`scripts/track_blockchain.py`, run as `blockanalyzer.service`) reads Marscoin blocks in order and records the Republic's chain records (applications, endorsements, proposals, votes, posts, logbook entries, identity moves) in the database. The chain is the source of truth; the database follows it. See `docs/SECURITY_RULES.md`.
 
-It runs from `scripts/` (it reads `../.env` and writes `./track_marscoin.log`).
+It runs from `scripts/`: it reads `../.env` (settings already in its environment win) and logs to `./track_marscoin.log`, or to `TRACKER_LOG_FILE`.
 
 ## How a block is written
 
@@ -38,6 +38,7 @@ All are optional; the defaults are shown.
 | `IPFS_QUEUE_FETCHES` / `IPFS_QUEUE_SECONDS` | 10 / 30 s | Budget for reading queued records, after each block and while waiting for one. |
 | `IPFS_FAILED_SECONDS` | 900 | A CID that could not be read is not asked for again for this long. An invalid one is never asked for again (until a restart). |
 | `IPFS_RETRY_SECONDS` / `IPFS_RETRY_ATTEMPTS` | 300 / 20 | First delay before a queued record is tried again (it doubles, up to 6 hours), and how many attempts before it is marked `failed` (about four days). |
+| `TRACKER_LOG_FILE` | `./track_marscoin.log` | Where the tracker logs (rotated daily, 10 kept). It also logs to standard output (the journal). |
 
 ## How far the tracker has read: `tracker_state`
 
@@ -50,6 +51,7 @@ Median times only rise along a chain, so every vote whose block's median time is
 - **The node fails** (an RPC error, a transaction or input that cannot be looked up): the whole block is abandoned and read again after a pause (5 seconds, doubling up to 5 minutes). Nothing of it is recorded in `feed_log`. The log shows `The node failed (...)`. The tracker needs `txindex=1` on the node.
 - **An IPFS document cannot be read now** (timeout, gateway error) or the block's IPFS budget is spent: the record waits in `chain_record_queue` with status `pending` and is tried again later, records of accounts before move requests. It is processed as it would have been at its block, but against the registry as it is when it is read. After `IPFS_RETRY_ATTEMPTS` it is marked `failed` (logged at ERROR). To try a failed record again: `UPDATE chain_record_queue SET status = 'pending', attempts = 0, next_attempt_at = UTC_TIMESTAMP() WHERE txid = '<txid>';`
 - **An IPFS document is invalid** (not a JSON object, larger than `IPFS_MAX_BYTES`, or not what its record says): the record is dropped with a log line. A document is content-addressed, so it cannot become valid later.
+- **A record the database refuses, or that fails while it is processed:** it is undone on its own and logged at ERROR as `Record XX_ in <txid> (block N) skipped: ...`; the block's other records stand.
 - A queued record whose block left the chain is marked `dropped`.
 
 Useful queries:
@@ -90,19 +92,16 @@ To recover (F and H are the heights from the log line):
 
 ## Applications (GP) and the address binding planned for round 2
 
-**Now.** An application record (`GP_<cid>`) counts only when sent from the account's current civic address, and its document must be an application: names are text (stored without HTML, cut to the citizen table's lengths), and the photo and video are links to `https://ipfs.marscoin.org/ipfs/<CID>` (a bare CID is read as one). Anything else is dropped. The document is not signed, so anyone can publish someone else's application record from their own address. The tracker drops such a copy when:
+**Now.** An application record (`GP_<cid>`) counts only when sent from the account's current civic address, and its document must be an application: names are text (stored without HTML, cut to the citizen table's lengths), and the photo and video are links to `https://ipfs.marscoin.org/ipfs/<CID>` (a bare CID is read as one). Anything else is dropped. The document is not signed yet, so the tracker ties it to its sender as far as it can: it is not credited when it names an address (`data.civic` from the app, `address` from the website) other than the sender's, or when the same record (the same CID) was used on the chain by another address first.
 
-- the document names an address (`data.civic` from the app, `address` from the website) other than the sender's; or
-- the same record (the same CID) was already used on the chain by another address. The first use wins.
-
-That leaves one gap: an old record that names no address, copied before its owner publishes it. And nothing stops anyone from writing a new record that points to another person's photo and video, which are public IPFS links. To list accounts that share a photo or video:
+Accounts that share a photo or video can be listed with:
 
 ```sql
 SELECT avatar_link, GROUP_CONCAT(userid) FROM citizen WHERE avatar_link LIKE 'https://ipfs.marscoin.org/ipfs/%' GROUP BY avatar_link HAVING COUNT(*) > 1;
 SELECT liveness_link, GROUP_CONCAT(userid) FROM citizen WHERE liveness_link LIKE 'https://ipfs.marscoin.org/ipfs/%' GROUP BY liveness_link HAVING COUNT(*) > 1;
 ```
 
-**Round 2: a signed application.** The applicant's civic key signs the record, so that it cannot be worn by another address.
+**Round 2: a signed application.** The applicant's civic key signs the record, binding it to that address.
 
 - The document gains `"version": 2`, `"address"` (the civic address), `"t"` (Unix time) and `"sig"`: a Bitcoin-style message signature by `address` over
   `Martian Republic application: <address> at <t>: <sha256>`, where `<sha256>` is the hex SHA-256 of the canonical JSON (keys sorted, no spaces, UTF-8) of the application's fields (first name, last name, display name, bio, photo, video).
