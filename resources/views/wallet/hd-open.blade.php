@@ -681,7 +681,7 @@
                         <div class="bridge-action-icon backup"><i class="fa fa-shield-halved"></i></div>
                         <div class="bridge-action-label">Backup</div>
                     </a>
-                    <a href="/wallet/dashboard/hd-close" class="bridge-action">
+                    <a href="#" onclick="event.preventDefault(); document.getElementById('lock-wallet-form').submit();" class="bridge-action">
                         <div class="bridge-action-icon lock"><i class="fa fa-lock"></i></div>
                         <div class="bridge-action-label">Lock</div>
                     </a>
@@ -1001,7 +1001,7 @@
                             <h3 class="bridge-card-title portlet-title"><i class="fa fa-shield-halved" style="margin-right: 6px; color: var(--mr-cyan);"></i> Security</h3>
                             <div class="portlet-body">
                                 <div class="bridge-security-grid">
-                                    <a class="bridge-sec-btn" href="/wallet/dashboard/hd-close">
+                                    <a class="bridge-sec-btn" href="#" onclick="event.preventDefault(); document.getElementById('lock-wallet-form').submit();">
                                         <i class="fa fa-lock" style="color: var(--mr-text-dim);"></i>
                                         <div>
                                             <div class="sec-label">Lock Wallet</div>
@@ -1714,7 +1714,8 @@
             if(!unlockedWallet)
             {
                 console.log("No Wallet Found.")
-                window.location.replace("hd?key=none");
+                // Lock (POST), which clears this tab and shows the unlock page.
+                document.getElementById('lock-wallet-form').submit();
             }
             else {
                 console.log("Wallet found. Starting HD address discovery...");

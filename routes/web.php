@@ -87,8 +87,9 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::any('/wallet/dashboard/hd', [DashboardController::class, 'listHDWallet']);
     Route::get('/wallet/create', [DashboardController::class, 'showCreateWallet']);
     Route::any('/wallet/dashboard/hd-open', [DashboardController::class, 'showHDOpen']);
-    Route::any('/wallet/dashboard/hd-close', [DashboardController::class, 'showHDClose']);
-    Route::any('/wallet/getwallet', [DashboardController::class, 'getWallet']);
+    // Lock and open change the account's wallet state: POST with CSRF only.
+    Route::post('/wallet/dashboard/hd-close', [DashboardController::class, 'showHDClose']);
+    Route::post('/wallet/getwallet', [DashboardController::class, 'getWallet']);
     Route::any('/wallet/failwallet', [DashboardController::class, 'failWallet']);
 
     Route::post('/wallet/key-challenge', [DashboardController::class, 'walletKeyChallenge'])->middleware('throttle:20,1');
@@ -98,7 +99,7 @@ Route::middleware(['auth', 'twofa'])->group(function () {
 
 // The second sign-in step itself: signed in, not yet passed.
 Route::middleware(['auth'])->group(function () {
-    Route::any('/check', [DashboardController::class, 'showChallenge']);
+    Route::post('/check', [DashboardController::class, 'showChallenge']);
     Route::any('/twofa', [DashboardController::class, 'show2FA']);
     Route::any('/twofachallenge', [DashboardController::class, 'show2FAChallenge']);
 });

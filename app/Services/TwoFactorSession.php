@@ -52,6 +52,23 @@ class TwoFactorSession
     }
 
     /**
+     * After a password sign-in (formerly GET /check): note on the account
+     * that a check is open and close its open wallet, as /check did, and
+     * return where the session goes next.
+     */
+    public static function startChallenge(): string
+    {
+        $profile = Profile::where('userid', Auth::id())->first();
+        if ($profile) {
+            $profile->openchallenge = 1;
+            $profile->wallet_open = 0;
+            $profile->save();
+        }
+
+        return self::challengeUrl();
+    }
+
+    /**
      * Where a signed-in session that has not passed goes: the code prompt,
      * or the authenticator set-up when the account has none yet.
      */

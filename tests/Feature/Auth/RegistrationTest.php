@@ -7,6 +7,7 @@ uses(TestCase::class)
         $this->artisan('migrate:fresh', [
             '--path' => [
                 'database/migrations/2025_01_26_202544_create_users_table.php',
+                'database/migrations/2025_01_26_202544_create_profile_table.php',
                 // Only include tables we actually need for auth
             ],
         ]);
@@ -27,5 +28,5 @@ test('new users can register', function () {
     ]);
 
     $this->assertAuthenticated();
-    $response->assertRedirect('/check');  // Signup redirects through /check for 2FA setup
+    $response->assertRedirect('/twofa');  // A new account sets up its authenticator first
 });

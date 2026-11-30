@@ -39,10 +39,12 @@ test('a password-only session cannot open the wallet even though the owner passe
     // openchallenge = 0: the account-wide flag the old gate trusted.
     $who = twoFactorUser(openchallenge: 0);
 
-    foreach (['/wallet/dashboard', '/wallet/dashboard/hd', '/wallet/dashboard/hd-open', '/wallet/dashboard/hd-close', '/wallet/profile', '/wallet/create', '/wallet/migrate'] as $page) {
+    foreach (['/wallet/dashboard', '/wallet/dashboard/hd', '/wallet/dashboard/hd-open', '/wallet/profile', '/wallet/create', '/wallet/migrate'] as $page) {
         $this->actingAs($who['user'])->get($page)->assertRedirect('/twofachallenge');
     }
     $this->actingAs($who['user'])->post('/wallet/dashboard/hd-open', ['wallet' => json_encode(['id' => 1])])->assertRedirect('/twofachallenge');
+    $this->actingAs($who['user'])->post('/wallet/dashboard/hd-close')->assertRedirect('/twofachallenge');
+    $this->actingAs($who['user'])->post('/wallet/getwallet')->assertRedirect('/twofachallenge');
     expect($who['profile']->fresh()->civic_wallet_open)->toBe(3);
 });
 
@@ -124,7 +126,7 @@ test('every new sign-in starts without the second step', function () {
 test('a password sign-in still has to pass the code', function () {
     $who = twoFactorUser();
 
-    $this->post('/login', ['email' => 'owner@example.com', 'password' => 'correct horse'])->assertRedirect('/check');
+    $this->post('/login', ['email' => 'owner@example.com', 'password' => 'correct horse'])->assertRedirect('/twofachallenge');
     $this->assertAuthenticatedAs($who['user']);
     expect(TwoFactorSession::passed())->toBeFalse();
 

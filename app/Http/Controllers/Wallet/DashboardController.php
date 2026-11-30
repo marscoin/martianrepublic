@@ -334,16 +334,6 @@ class DashboardController extends Controller
             $uid = Auth::user()->id;
             $profile = Profile::where('userid', '=', $uid)->first();
 
-            $key = $request->input('key');
-            if ($key == 'none') {
-                Log::debug('Something went wrong with key storage');
-                $profile->wallet_open = 0;
-                $profile->civic_wallet_open = 0;
-                $profile->save();
-
-                return redirect('/wallet/dashboard');
-            }
-
             // if wallet currently open, redirect to hd-open
             if ($profile->wallet_open > 0) {
                 return redirect('/wallet/dashboard/hd-open');

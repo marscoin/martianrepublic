@@ -50,10 +50,11 @@
   </a>
     <ul class="dropdown-menu" role="menu">
       <li>
-        <a href="/wallet/dashboard/hd-close">
+        <a href="#" onclick="event.preventDefault(); document.getElementById('lock-wallet-form').submit();">
           <i class="fa fa-window-close-o"></i>
           &nbsp;&nbsp;Lock Wallet
         </a>
+        <form id="lock-wallet-form" method="POST" action="/wallet/dashboard/hd-close" style="display:none">@csrf</form>
       </li>
       <li>
         <a href="/logout" onclick="flushLocalStorage();">

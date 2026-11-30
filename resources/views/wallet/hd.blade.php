@@ -1116,7 +1116,7 @@
 
 
                         <div class="tab-pane fade active in" id="seedPhrase">
-                            <form class="form account-form wallet-getter-mnem" method="GET" action="">
+                            <form class="form account-form wallet-getter-mnem" method="POST" action="" onsubmit="return false;">
                                 <div class="row"
                                     style="display: flex; align-items: center; justify-content: center">
                                     <h3> Input seed phrase (mnemonic) in order </h3>
@@ -1127,51 +1127,51 @@
                                         style='width: 100%; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; margin: 30px'>
 
                                         {{-- <label for="wallet-login-1">1</label> --}}
-                                        <input name="wallet-login-1" id="wallet-login-1" class="seed-input"
+                                        <input id="wallet-login-1" class="seed-input"
                                             style="" placeholder="1." />
 
                                         {{-- <label for="wallet-login-2">2</label> --}}
-                                        <input name="wallet-login-2" id="wallet-login-2" class="seed-input"
+                                        <input id="wallet-login-2" class="seed-input"
                                             style="" placeholder="2." />
 
                                         {{-- <label for="wallet-login-1">3</label> --}}
-                                        <input name="wallet-login-3" id="wallet-login-3" class="seed-input"
+                                        <input id="wallet-login-3" class="seed-input"
                                             style="" placeholder="3." />
 
                                         {{-- <label for="wallet-login-1">4</label> --}}
-                                        <input name="wallet-login-4" id="wallet-login-4" class="seed-input"
+                                        <input id="wallet-login-4" class="seed-input"
                                             style="" placeholder="4." />
 
                                         {{-- <label for="wallet-login-1">5</label> --}}
-                                        <input name="wallet-login-5" id="wallet-login-5" class="seed-input"
+                                        <input id="wallet-login-5" class="seed-input"
                                             style="" placeholder="5." />
 
                                         {{-- <label for="wallet-login-1">6</label> --}}
-                                        <input name="wallet-login-6" id="wallet-login-6" class="seed-input"
+                                        <input id="wallet-login-6" class="seed-input"
                                             style="" placeholder="6." />
 
                                         {{-- <label for="wallet-login-1">7</label> --}}
-                                        <input name="wallet-login-7" id="wallet-login-7" class="seed-input"
+                                        <input id="wallet-login-7" class="seed-input"
                                             style="" placeholder="7." />
 
                                         {{-- <label for="wallet-login-1">8</label> --}}
-                                        <input name="wallet-login-8" id="wallet-login-8" class="seed-input"
+                                        <input id="wallet-login-8" class="seed-input"
                                             style="" placeholder="8." />
 
                                         {{-- <label for="wallet-login-1">9</label> --}}
-                                        <input name="wallet-login-9" id="wallet-login-9" class="seed-input"
+                                        <input id="wallet-login-9" class="seed-input"
                                             style="" placeholder="9." />
 
                                         {{-- <label for="wallet-login-1">10</label> --}}
-                                        <input name="wallet-login-10" id="wallet-login-10" class="seed-input"
+                                        <input id="wallet-login-10" class="seed-input"
                                             style="" placeholder="10." />
 
                                         {{-- <label for="wallet-login-1">11</label> --}}
-                                        <input name="wallet-login-11" id="wallet-login-11" class="seed-input"
+                                        <input id="wallet-login-11" class="seed-input"
                                             style="" placeholder="11." />
 
                                         {{-- <label for="wallet-login-1">12</label> --}}
-                                        <input name="wallet-login-12" id="wallet-login-12" class="seed-input"
+                                        <input id="wallet-login-12" class="seed-input"
                                             style="" placeholder="12." />
 
 
@@ -1199,9 +1199,10 @@
                                     <p style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--mr-text-dim); margin-bottom: 20px;">
                                         Enter the password you set when creating or backing up your wallet.
                                     </p>
-                                    <form class="form account-form wallet-getter" method="GET" action="/wallet/getwallet">
+                                    <form class="form account-form wallet-getter" method="POST" action="/wallet/getwallet">
+                                        @csrf
                                         <label style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--mr-text-dim); margin-bottom: 6px;">Wallet Password</label>
-                                        <input type="password" id="wallet-password" name="password"
+                                        <input type="password" id="wallet-password" autocomplete="current-password"
                                             class="form-control" data-required="true" style="margin-bottom: 16px;"
                                             placeholder="Enter your backup password">
                                         <button id="login-wallet-password" type="submit"
@@ -1875,7 +1876,7 @@
                         // Existing wallet - store mnemonic as key, then navigate
                         WalletKey.set(response.mnemonic)
                         console.log("Key stored for address:", response.address)
-                        window.location.href = "/wallet/getwallet";
+                        postTo("/wallet/getwallet");
                         return false;
                     }
                     else if (response.address != "") {
@@ -1939,6 +1940,20 @@
 
                 reader.readAsText(file);
             });
+
+            // Navigate with a POST (CSRF), for routes that change state.
+            function postTo(url) {
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = url;
+                const token = document.createElement('input');
+                token.type = 'hidden';
+                token.name = '_token';
+                token.value = $('meta[name="csrf-token"]').attr('content');
+                form.appendChild(token);
+                document.body.appendChild(form);
+                form.submit();
+            }
 
             // Record an imported wallet: the server needs a signature by its
             // key over a one-time challenge (MarsKeyProof).
