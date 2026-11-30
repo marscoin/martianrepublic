@@ -1622,8 +1622,16 @@ def examine_move_request(cur, cid, transaction):
     return request, None
 
 
-def process_move_request(cur, db, cid, transaction, height, mined):
-    """Opens a move request from an MV_ record, if it satisfies every rule."""
+def process_move_request(cur, db, cid, transaction, height, mined, opened_height=None):
+    """
+    Opens a move request from an MV_ record, if it satisfies every rule.
+
+    Its challenge window starts at `opened_height`: the height being
+    processed when the request is recorded. That is its own block, unless
+    its record waited in the queue; then the window starts late too, so
+    that citizens always have the whole window to see it and object.
+    """
+    opened_height = max(height, opened_height or height)
     txid = transaction['txid']
     cur.execute("SELECT 1 FROM civic_move_requests WHERE txid = %s LIMIT 1", (txid,))
     if cur.fetchone():
@@ -1645,14 +1653,15 @@ def process_move_request(cur, db, cid, transaction, height, mined):
     cur.execute(
         "INSERT INTO civic_move_requests (txid, cid, user_id, old_address, new_address, note, opened_height, opened_at, status, created_at, updated_at) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())",
-        (txid, cid, subject, old, new, request['note'] or None, height, utc_naive(mined), status),
+        (txid, cid, subject, old, new, request['note'] or None, opened_height,
+         utc_naive(mined) if opened_height == height else utc_now(), status),
     )
     for rival in rivals:
         cur.execute("UPDATE civic_move_requests SET status = 'contested', updated_at = NOW() WHERE id = %s", (rival['id'],))
     cur.execute(FEED_UPSERT, (new, subject, 'MV', f"Move requested: {old} -> {new}", f"https://ipfs.marscoin.org/ipfs/{cid}", txid, height, mined))
     if rivals:
         logger.warning(f"Move request {txid} for user {subject} contested with {', '.join(r['txid'] for r in rivals)}")
-    logger.info(f"Move request {txid} opened for user {subject}: {old} -> {new} at block {height}")
+    logger.info(f"Move request {txid} opened for user {subject}: {old} -> {new} at block {opened_height}")
 
 
 def move_vote_problem(cur, request, addr, height):
@@ -2029,7 +2038,7 @@ def transaction_record(transaction):
     return plain, owner_address
 
 
-def process_transaction(cur, db, transaction, height, mined, block_hash, queued=False, median_time=None):
+def process_transaction(cur, db, transaction, height, mined, block_hash, queued=False, median_time=None, processing_height=None):
     """
     Process a single transaction, checking for OP_RETURN and other criteria.
 
@@ -2047,7 +2056,7 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     logger.info(f"Processing record {plain[:3]} in transaction {txid[:8]}, block {height}")
     cur.execute("SAVEPOINT tracker_record")
     try:
-        return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time)
+        return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time, processing_height)
     except IpfsUnavailable as e:
         cur.execute("ROLLBACK TO SAVEPOINT tracker_record")
         if queued:
@@ -2070,7 +2079,7 @@ def signers_of(transaction):
     return record_author.signer_addresses(transaction, get_tx_details)
 
 
-def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time=None):
+def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time=None, processing_height=None):
     if plain.startswith("MV_") or owner_address:
         # A civic record is sent from one address. In a transaction several
         # people sign, any of them could attach a record in another
@@ -2083,7 +2092,7 @@ def process_record(cur, db, plain, owner_address, transaction, height, mined, bl
     if plain.startswith("MV_"):
         # A move request is sent from the NEW address, which acts for no
         # account yet; process_move_request checks its sender itself.
-        return process_move_request(cur, db, plain[3:], transaction, height, mined)
+        return process_move_request(cur, db, plain[3:], transaction, height, mined, processing_height)
     if owner_address:
         # A record belongs to the address that signed the transaction, not to
         # an address that merely receives coins from it.
@@ -2170,8 +2179,10 @@ def process_queued_record(cur, db, row):
     if not isinstance(header, dict) or header.get('confirmations', 0) < 1:
         finish_queued_record(cur, db, row, 'dropped', 'its block is no longer on the chain')
         return
+    cur.execute("SELECT MAX(block) AS height FROM feed_log")
+    processed = cur.fetchone()
     process_transaction(cur, db, transaction, row['height'], datetime.fromtimestamp(header['time']), row['block_hash'], queued=True,
-                        median_time=header.get('mediantime'))
+                        median_time=header.get('mediantime'), processing_height=(processed or {}).get('height'))
     finish_queued_record(cur, db, row, 'done')
     logger.info(f"Queued record {row['record'][:3]} in {row['txid']} processed")
 

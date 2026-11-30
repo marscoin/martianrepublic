@@ -449,6 +449,29 @@ class Votes(MoveTestCase):
 
 
 class Applying(MoveTestCase):
+    def test_a_request_read_late_from_the_queue_gets_the_whole_window_from_then(self):
+        # Review: a request kept unreadable on IPFS for longer than the window,
+        # then made readable, must not open with its window already over.
+        (c1, _), (c2, _) = self.citizens(2)
+        ada, old, new = self.mover()
+        reference = cid(77)
+        self.ipfs[reference] = self.document(old, new)
+        funding = self.txid()
+        self.chain[funding] = {'vout': [{'value': 1, 'scriptPubKey': {'asm': 'OP_DUP', 'address': new.address}}]}
+        transaction = {'txid': self.txid(), 'vin': [{'txid': funding, 'vout': 0}],
+                       'vout': [{'value': 0.99, 'scriptPubKey': {'asm': 'OP_DUP', 'address': new.address}},
+                                {'value': 0, 'scriptPubKey': {'asm': 'OP_RETURN ' + f'MV_{reference}'.encode().hex()}}]}
+        late = H + 2 * W  # the height being processed when its document is finally read
+        tracker.process_transaction(self.db, self.db, transaction, H, MINED, 'blockhash', queued=True, processing_height=late)
+        txid = transaction['txid']
+        self.assertEqual(self.request(txid)['opened_height'], late)
+        self.vote(c1, txid, height=late + 1)
+        self.vote(c2, txid, height=late + 1)
+        self.settle(late + W - 1)
+        self.assertEqual(self.status(txid), 'pending')
+        self.settle(late + W)
+        self.assertEqual(self.status(txid), 'applied')
+
     def test_k_approvals_after_the_window_apply_the_move(self):
         (c1, _), (c2, _) = self.citizens(2)
         ada, old, new = self.mover()
