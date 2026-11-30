@@ -294,10 +294,10 @@ TRACKER_SETTLE_BLOCKS = env_number('TRACKER_SETTLE_BLOCKS', 3)
 
 TRACKER_STATE_UPSERT = """
     INSERT INTO tracker_state (id, height, block_hash, block_time, median_time, settled_height, settled_median_time, updated_at)
-    VALUES (1, %s, %s, %s, %s, %s, %s, NOW())
+    VALUES (1, %s, %s, %s, %s, %s, %s, %s)
     ON DUPLICATE KEY UPDATE height = VALUES(height), block_hash = VALUES(block_hash), block_time = VALUES(block_time),
         median_time = VALUES(median_time), settled_height = VALUES(settled_height),
-        settled_median_time = VALUES(settled_median_time), updated_at = NOW();
+        settled_median_time = VALUES(settled_median_time), updated_at = VALUES(updated_at);
     """
 
 
@@ -313,7 +313,7 @@ def record_tracker_state(cur, block):
     settled = block_at(max(block.height - TRACKER_SETTLE_BLOCKS, 0))
     cur.execute(TRACKER_STATE_UPSERT, (
         block.height, block.hash, utc_datetime(block.time), utc_datetime(block.median_time),
-        settled.height, utc_datetime(settled.median_time),
+        settled.height, utc_datetime(settled.median_time), utc_now(),
     ))
 
 

@@ -191,6 +191,13 @@ class GovernanceTiers
             return 'screening';
         }
 
+        // Screening is over, but voting has not opened: the proposal's
+        // transaction is not mined yet (ProposalService::syncPhases), so it
+        // offers no ballots.
+        if (empty($proposal->mined) && in_array($proposal->status, ['screening', 'challenged'], true)) {
+            return 'screening';
+        }
+
         // Voting phase
         if ($proposal->voting_ends_at && $now->lt(Carbon::parse($proposal->voting_ends_at))) {
             return 'voting';

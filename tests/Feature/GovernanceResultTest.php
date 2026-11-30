@@ -193,6 +193,8 @@ test('a proposal whose transaction was never mined neither opens for voting nor 
 
     expect($closed->refresh()->status)->toBe('voting');
     expect($screening->refresh()->status)->toBe('screening');
+    // Its screening is over, but it offers no ballot.
+    expect(GovernanceTiers::currentPhase($screening))->toBe('screening');
 
     // Once the tracker sees it mined, it moves on.
     $screening->forceFill(['mined' => now()->subDays(2)])->save();
