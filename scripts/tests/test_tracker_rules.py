@@ -436,9 +436,12 @@ class Proposals(TrackerTestCase):
         super().setUp()
         self.ipfs[self.CID] = {'data': {'title': 'Open the greenhouse', 'description': 'A test.', 'category': 'poll'}}
 
-    def precreated(self, userid, txid):
-        self.db.insert('proposals', user_id=userid, title='Open the greenhouse', txid=txid, ipfs_hash=self.LINK,
-                       public_address='Mwhatever', status='screening', discussion=7)
+    def precreated(self, userid, txid, **columns):
+        values = dict(user_id=userid, title='Open the greenhouse', description='A test.', category='poll', tier='signal',
+                      txid=txid, ipfs_hash=self.LINK, public_address='Mwhatever', status='screening', discussion=7,
+                      screening_ends_at='2026-12-03 12:00:00', voting_ends_at='2026-12-10 12:00:00')
+        values.update(columns)
+        self.db.insert('proposals', **values)
         return self.db.one('SELECT id FROM proposals')['id']
 
     def test_the_authors_precreated_proposal_is_confirmed_with_its_feed_entry(self):
@@ -451,6 +454,32 @@ class Proposals(TrackerTestCase):
         self.assertEqual(row['public_address'], A('author'))
         self.assertEqual(len(self.feed('PR', txid=txid, userid=author)), 1)
         self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM proposals')['n'], 1)
+
+    def test_a_precreated_proposal_keeps_its_lifecycle_when_it_matches_the_record(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        proposal = self.precreated(author, 'b' * 64)
+        self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT * FROM proposals WHERE id = ?', (proposal,))
+        self.assertEqual((row['title'], row['tier'], row['voting_ends_at']), ('Open the greenhouse', 'signal', '2026-12-10 12:00:00'))
+
+    def test_a_precreated_proposal_takes_its_content_from_the_record_on_ipfs(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        # The browser sent a different text and tier than it pinned and notarized.
+        proposal = self.precreated(author, 'b' * 64, title='Something else', description='Other text', category='amendment', tier='constitutional',
+                                   voting_ends_at='2027-02-01 00:00:00')
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT * FROM proposals WHERE id = ?', (proposal,))
+        self.assertEqual((row['title'], row['description'], row['category'], row['tier']), ('Open the greenhouse', 'A test.', 'poll', 'signal'))
+        expected = tracker.proposal_lifecycle('signal', MINED)['voting_ends_at']
+        self.assertEqual(row['voting_ends_at'], expected.isoformat(sep=' '))
+
+    def test_a_confirmed_proposal_is_not_changed_by_a_later_transaction(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        first = self.record(f'PR_{self.CID}', A('author'))
+        self.record(f'PR_{self.CID}', A('author'))
+        self.assertEqual(self.db.one('SELECT txid FROM proposals')['txid'], first)
+        self.assertEqual(len(self.feed('PR')), 1)
 
     def test_someone_elses_precreated_proposal_is_not_confirmed(self):
         author = self.user(A('author'), citizen=True, ct_block=10)

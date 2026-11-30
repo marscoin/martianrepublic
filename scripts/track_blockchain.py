@@ -909,6 +909,30 @@ def proposal_lifecycle(tier, mined):
     return {'screening_ends_at': screening_ends, 'voting_ends_at': voting_ends, 'timelock_ends_at': timelock_ends, 'sunset_at': sunset_at}
 
 
+def confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate):
+    """
+    Confirms a proposal the website recorded before its block was mined. Its
+    title, description and category are taken from the record on IPFS that the
+    transaction names, as for a proposal first seen on the chain; the browser's
+    copy is only a preview. When that changes the tier, the lifecycle is
+    counted from the block.
+    """
+    title = proposal_data.get('title', '')
+    description = proposal_data.get('description', '')
+    category = proposal_data.get('category', '')
+    tier = proposal_tier(category)
+    if (existing['title'], existing['description'], existing['category']) != (title, description, category):
+        logger.warning(f"Proposal {existing['id']}: the website's copy differed from the record on IPFS; the record is used")
+    cur.execute("UPDATE proposals SET mined = %s, txid = %s, public_address = %s, title = %s, description = %s, category = %s "
+                "WHERE id = %s AND mined IS NULL",
+                (blockdate, txid, addr, title, description, category, existing['id']))
+    if existing['tier'] != tier:
+        lifecycle = proposal_lifecycle(tier, blockdate)
+        logger.warning(f"Proposal {existing['id']}: tier {existing['tier']} recorded by the website, {tier} on IPFS; lifecycle counted from the block")
+        cur.execute("UPDATE proposals SET tier = %s, screening_ends_at = %s, voting_ends_at = %s, timelock_ends_at = %s, sunset_at = %s WHERE id = %s",
+                    (tier, lifecycle['screening_ends_at'], lifecycle['voting_ends_at'], lifecycle['timelock_ends_at'], lifecycle['sunset_at'], existing['id']))
+
+
 def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, blockdate):
     """
     Cache voting proposal in the database and insert corresponding details into the proposals table.
@@ -928,16 +952,15 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         # instead of creating a second proposal (and a second forum thread).
         # Only the author's own record is confirmed, and the chain decides its
         # transaction, address and the feed entry.
-        cur.execute("SELECT id, user_id, ipfs_hash FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
+        cur.execute("SELECT id, user_id, ipfs_hash, title, description, category, tier, mined FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
         existing = cur.fetchone()
         if existing:
             if existing['user_id'] != userid or str(existing['ipfs_hash'] or '').rstrip('/').split('/')[-1] != body:
                 logger.warning(f"Proposal {existing['id']} not confirmed by {txid}: it was recorded for user {existing['user_id']} "
                                f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
                 return
-            cur.execute("UPDATE proposals SET mined = %s, txid = %s, public_address = %s WHERE id = %s AND mined IS NULL",
-                        (blockdate, txid, addr, existing['id']))
-            if cur.rowcount:
+            if existing['mined'] is None:
+                confirm_precreated_proposal(cur, existing, proposal_data, addr, txid, blockdate)
                 cur.execute(FEED_UPSERT, (addr, userid, head, proposal_data.get('title', 'Voting Proposal'), embedded_link, txid, height, blockdate))
             db.commit()
             logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
