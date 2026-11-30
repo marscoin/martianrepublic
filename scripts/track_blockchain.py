@@ -554,8 +554,8 @@ def fetch_ipfs_data(ipfs_hash):
         response.close()
     try:
         document = json.loads(bytes(body).decode('utf-8'))
-    except (UnicodeDecodeError, ValueError):
-        logger.error(f"IPFS document {ipfs_hash} is not JSON")
+    except (ValueError, RecursionError, MemoryError):  # UnicodeDecodeError is a ValueError
+        logger.error(f"IPFS document {ipfs_hash} is not JSON (or nested too deeply)")
         return None
     if not isinstance(document, dict):
         logger.error(f"IPFS document {ipfs_hash} is not a JSON object")
@@ -864,6 +864,10 @@ def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockd
         return
     
     post_message = ipfs_data['data']['post']
+    if not isinstance(post_message, str):
+        logger.warning(f"Signed post {txid} dropped: its post is not text")
+        return
+    post_message = plain_text(post_message, 765)  # feed.message is 765 characters
     embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
     
     insert_query = """
@@ -1911,12 +1915,25 @@ def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdat
 ################################################################################
 
 
-# Errors that abandon the whole block (it is processed again from the start):
-# the node failed, or the database connection or the schema did. A record
-# whose data the database refuses (IntegrityError, DataError) is skipped
-# like any other record that cannot be processed.
-BLOCK_ERRORS = (ChainReadError, MySQLdb.OperationalError, MySQLdb.InterfaceError, MySQLdb.ProgrammingError,
-                MySQLdb.InternalError, MySQLdb.NotSupportedError)
+# Database errors that abandon the whole block (it is processed again from
+# the start): the connection failed (client errors 2000-2999, InterfaceError),
+# a lock wait or deadlock (InnoDB may have rolled the transaction back), a
+# statement was cut off, or the schema is not what the tracker expects (a
+# migration not run yet). Any other database error is about the data of one
+# record (a value the table refuses, or one pymysql cannot send): that record
+# is skipped, like any other record that cannot be processed. A record must
+# never be able to stop the tracker.
+BLOCK_DATABASE_ERRORS = {1044, 1045, 1049, 1054, 1142, 1143, 1146, 1205, 1213, 1290, 1317, 1792, 3024}
+
+
+def is_block_error(error):
+    """Whether an error abandons the whole block rather than one record."""
+    if isinstance(error, (ChainReadError, MySQLdb.InterfaceError)):
+        return True
+    if isinstance(error, MySQLdb.MySQLError):
+        code = error.args[0] if error.args and isinstance(error.args[0], int) else None
+        return code is not None and (2000 <= code < 3000 or code in BLOCK_DATABASE_ERRORS)
+    return False
 
 
 def process_block_transactions(db, cur, block_hash, height, mined, median_time=None):
@@ -1946,9 +1963,9 @@ def process_block_transactions(db, cur, block_hash, height, mined, median_time=N
     cur.execute("SAVEPOINT tracker_settle")
     try:
         settle_move_requests(cur, db, height, mined)
-    except BLOCK_ERRORS:
-        raise
     except Exception as e:
+        if is_block_error(e):
+            raise
         cur.execute("ROLLBACK TO SAVEPOINT tracker_settle")
         logger.error(f"Settling civic move requests at block {height} failed: {e}")
 
@@ -1983,6 +2000,10 @@ def prefetch_documents(cur, transactions):
                     ipfs_document(plain[3:], sender=signers[0])
         except IpfsUnavailable:
             continue
+        except Exception as e:
+            if is_block_error(e):
+                raise
+            continue  # the record fails again, on its own, when it is processed
 
 
 def transaction_record(transaction):
@@ -2027,8 +2048,6 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
     cur.execute("SAVEPOINT tracker_record")
     try:
         return process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time)
-    except BLOCK_ERRORS:
-        raise
     except IpfsUnavailable as e:
         cur.execute("ROLLBACK TO SAVEPOINT tracker_record")
         if queued:
@@ -2036,6 +2055,8 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
         reason = 'deferred' if isinstance(e, IpfsDeferred) else 'unavailable'
         enqueue_record(cur, db, txid, height, block_hash, plain, reason, str(e))
     except Exception as e:
+        if is_block_error(e):
+            raise
         # One record that cannot be processed must not hold up every later
         # block. Nothing of it is kept.
         cur.execute("ROLLBACK TO SAVEPOINT tracker_record")
@@ -2178,13 +2199,14 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
             except IpfsUnavailable as e:
                 db.rollback()
                 retry_queued_record_later(cur, db, row, str(e))
-            except (MySQLdb.Error, ChainReadError):
-                db.rollback()
-                raise
             except Exception as e:
                 db.rollback()
-                logger.error(f"Queued record {row['txid']} failed: {e}")
-                finish_queued_record(cur, db, row, 'failed', str(e))
+                if is_block_error(e):
+                    raise
+                # A record the database refuses, or that fails, is marked
+                # failed: it must not hold up the records behind it.
+                logger.error(f"Queued record {row['txid']} failed: {e.__class__.__name__}: {e}")
+                finish_queued_record(cur, db, row, 'failed', f"{e.__class__.__name__}: {e}")
 
 
 # The main loop

@@ -277,3 +277,113 @@ class Applications(FailureTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipIf(tracker is None, 'tracker dependencies not installed')
+class NoRecordStopsTheTracker(FailureTestCase):
+    """Whatever a record holds, it can at most be skipped: the block goes on and is recorded."""
+
+    def test_database_errors_are_told_apart_by_what_they_are_about(self):
+        err = tracker.MySQLdb.err
+        record_level = [err.ProgrammingError('nan can not be used with MySQL'), err.OperationalError(1241, 'Operand should contain 1 column(s)'),
+                        err.DataError(1406, 'Data too long'), err.IntegrityError(1062, 'Duplicate entry'), err.InternalError(1105, 'Unknown'),
+                        ValueError('bad record'), RecursionError()]
+        block_level = [err.OperationalError(2013, 'Lost connection'), err.OperationalError(2006, 'gone away'), err.InterfaceError(0, ''),
+                       err.OperationalError(1213, 'Deadlock'), err.OperationalError(1205, 'Lock wait timeout'),
+                       err.OperationalError(1054, "Unknown column 'user_id'"), err.ProgrammingError(1146, "Table doesn't exist"),
+                       tracker.ChainReadError('node')]
+        self.assertEqual([tracker.is_block_error(e) for e in record_level], [False] * len(record_level))
+        self.assertEqual([tracker.is_block_error(e) for e in block_level], [True] * len(block_level))
+
+    def test_a_document_nested_too_deeply_is_skipped(self):
+        poster = self.user(A('poster'))
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+
+        def fetch(cid):
+            if cid == 'QmDeep':
+                raise RecursionError('maximum recursion depth exceeded')
+            return self.ipfs.get(cid)
+        tracker.fetch_ipfs_data = fetch
+        self.send('SP_QmDeep', A('poster'))
+        self.send('SP_QmPost', A('poster'))
+        with self.assertLogs(tracker.logger, 'ERROR'):
+            self.process_block()
+        self.assertEqual(len(self.feed('SP', userid=poster)), 1)
+        self.assertEqual([row['block'] for row in self.feed_log()], [100])
+
+    def test_the_real_fetch_reads_deep_nesting_as_an_invalid_document(self):
+        saved = tracker.json.loads
+
+        class Response:
+            status_code, headers = 200, {}
+
+            def iter_content(self, chunk_size=1):
+                yield b'[[[]]]'
+
+            def close(self):
+                pass
+
+        def deep(text):
+            raise RecursionError('maximum recursion depth exceeded while decoding a JSON array')
+        tracker.json.loads = deep
+        get = tracker.requests.get
+        tracker.requests.get = lambda url, **kwargs: Response()
+        try:
+            with self.assertLogs(tracker.logger, 'ERROR'):
+                self.assertIsNone(self.saved[0]('Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw'))
+        finally:
+            tracker.json.loads = saved
+            tracker.requests.get = get
+
+    def test_a_post_that_is_not_text_is_dropped(self):
+        self.user(A('poster'))
+        self.ipfs['QmList'] = {'data': {'post': ['a', 'b']}}
+        self.ipfs['QmNaN'] = {'data': {'post': float('nan')}}
+        self.send('SP_QmList', A('poster'))
+        self.send('SP_QmNaN', A('poster'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.process_block()
+        self.assertEqual(' '.join(logs.output).count('its post is not text'), 2)
+        self.assertEqual(self.feed('SP'), [])
+        self.assertEqual([row['block'] for row in self.feed_log()], [100])
+
+    def test_a_record_the_database_refuses_is_skipped_and_the_block_goes_on(self):
+        poster = self.user(A('poster'))
+        self.ipfs['QmBad'] = {'data': {'post': 'refused'}}
+        self.ipfs['QmGood'] = {'data': {'post': 'fine'}}
+        self.send('SP_QmBad', A('poster'))
+        self.send('SP_QmGood', A('poster'))
+        execute = self.db.execute
+
+        def refusing(query, params=()):
+            if 'INSERT INTO feed' in query and 'refused' in params:
+                raise tracker.MySQLdb.err.OperationalError(1241, 'Operand should contain 1 column(s)')
+            return execute(query, params)
+        self.db.execute = refusing
+        with self.assertLogs(tracker.logger, 'ERROR') as logs:
+            self.process_block()
+        self.assertIn('skipped: OperationalError', ' '.join(logs.output))
+        self.assertEqual([row['message'] for row in self.feed('SP', userid=poster)], ['fine'])
+        self.assertEqual([row['block'] for row in self.feed_log()], [100])
+
+    def test_a_queued_record_the_database_refuses_does_not_hold_up_the_queue(self):
+        self.user(A('poster'))
+        for name in ('QmBad', 'QmGood'):
+            self.ipfs[name] = {'data': {'post': name}}
+            self.unavailable.add(name)
+            self.send(f'SP_{name}', A('poster'))
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.process_block()
+        self.unavailable.clear()
+        tracker.reset_ipfs_state()
+        execute = self.db.execute
+
+        def refusing(query, params=()):
+            if 'INSERT INTO feed' in query and 'QmBad' in params:
+                raise tracker.MySQLdb.err.DataError(1406, "Data too long for column 'message'")
+            return execute(query, params)
+        self.db.execute = refusing
+        with self.assertLogs(tracker.logger, 'ERROR'):
+            tracker.drain_record_queue(self.db, self.db)
+        self.assertEqual([(row['record'], row['status']) for row in self.queue()], [('SP_QmBad', 'failed'), ('SP_QmGood', 'done')])
+        self.assertEqual([row['message'] for row in self.feed('SP')], ['QmGood'])
