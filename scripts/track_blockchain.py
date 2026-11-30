@@ -268,7 +268,7 @@ def load_next_block(cur):
     if block.confirmations < TRACKER_CONFIRMATIONS:
         return None
     if last_processed_block and last_processed_block['hash'] and block.previous_hash != last_processed_block['hash']:
-        raise ChainReorganized(block.height, last_processed_block['hash'], block.previous_hash, fork_height(cur, block.height - 1))
+        raise ChainReorganized(block.height, last_processed_block['hash'], block.previous_hash)
     return block
 
 
@@ -1833,12 +1833,11 @@ def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_ha
         logger.info("User: " + str(userid))
 
     logger.info(data)
-    if data == "Donation":
-        logger.info("Donation seen, ignoring recording...")
+    if "_" not in data:
+        logger.info("Not a Republic record (no tag), ignoring...")
         return
 
     head, body = data.split("_", 1)  # Safely unpack data with a maxsplit=1
-    logger.error("split")
 
     # Mapping head codes to human-readable messages, assuming these messages are used for logging or similar
     head_messages = {
@@ -1964,9 +1963,8 @@ def prefetch_documents(cur, transactions):
                 if could_be_move_destination(cur, signers[0]):
                     ipfs_document(plain[3:], move=True)
             elif plain.startswith(DOCUMENT_RECORDS):
-                author = record_author.record_author(transaction, get_tx_details, lambda address: get_user_by_address(cur, address) is not None)
-                userid = get_user_by_address(cur, author) if author else None
-                if userid is not None and is_civic_address_of(cur, userid, author):
+                userid = get_user_by_address(cur, signers[0])
+                if userid is not None and is_civic_address_of(cur, userid, signers[0]):
                     ipfs_document(plain[3:])
         except IpfsUnavailable:
             continue
@@ -2282,6 +2280,10 @@ def tracker_step(db, cur, state):
         db.rollback()
         now = time.monotonic()
         if state.halt_alerted_at is None or now - state.halt_alerted_at >= REORG_ALERT_SECONDS:
+            try:
+                e.fork_height = fork_height(cur, e.height - 1)
+            except ChainReadError:
+                e.fork_height = None
             logger.critical(reorganization_alert(e))
             state.halt_alerted_at = now
         state.halted = e

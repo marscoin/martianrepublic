@@ -71,8 +71,8 @@ class Reorganizations(TrackerTestCase):
         self.processed(99, branch='b')
         with self.assertRaises(tracker.ChainReorganized) as raised:
             tracker.load_next_block(self.db)
-        self.assertEqual((raised.exception.height, raised.exception.fork_height), (100, 98))
-        self.assertEqual(raised.exception.stored_hash, h(99, 'b'))
+        self.assertEqual((raised.exception.height, raised.exception.stored_hash), (100, h(99, 'b')))
+        self.assertEqual(tracker.fork_height(self.db, 99), 98)
 
     def test_the_tracker_halts_with_one_critical_alert_and_resumes_once_recovered(self):
         self.processed(97, 98)
