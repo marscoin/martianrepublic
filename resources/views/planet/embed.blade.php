@@ -18,9 +18,6 @@
     <link rel="stylesheet" href="/assets/wallet/css/upload.css">
     <link rel="stylesheet" href="/assets/wallet/css/dropify.css">
     <link rel="shortcut icon" href="/assets/favicon.ico">
-    <link href="https://unpkg.com/filepond@^4/dist/filepond.css" rel="stylesheet" />
-    <link href="https://unpkg.com/filepond-plugin-image-preview/dist/filepond-plugin-image-preview.css" rel="stylesheet"/>
-    <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/1.10.24/css/jquery.dataTables.css">
 
 <style>
       #viewDiv {
@@ -31,8 +28,10 @@
       }
     </style>
 
-<link rel="stylesheet" href="https://js.arcgis.com/4.29/esri/themes/light/main.css">
-<script src="https://js.arcgis.com/4.29/"></script>
+{{-- The ArcGIS SDK loads its modules and web workers from js.arcgis.com; this
+     page's extra CSP sources are in App\Http\Middleware\SecurityHeaders. --}}
+<link rel="stylesheet" href="https://js.arcgis.com/4.29/esri/themes/light/main.css" integrity="sha384-f8NuhFNMt2lrnbQ6jdNBW6hKxHKLYtpdjcsOCTSsZ5EjQhZV5dNWU7T1WSqHF7qT" crossorigin="anonymous">
+<script src="https://js.arcgis.com/4.29/" integrity="sha384-Wbv6M4lOxynphwP8EvtO0ny1cq4SjtPEzNKHaJ5KyOoVZZAVtT2NH/WmrDRYZN0S" crossorigin="anonymous"></script>
 
     <script>
 require([

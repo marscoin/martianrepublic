@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="/assets/wallet/css/mvpready-admin.css">
     <link rel="stylesheet" href="/assets/wallet/css/mvpready-flat.css">
     <link rel="shortcut icon" href="/assets/favicon.ico">
-    <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/1.10.24/css/jquery.dataTables.css">
+    <link rel="stylesheet" type="text/css" href="/assets/vendor/datatables/1.10.24/css/jquery.dataTables.min.css">
 </head>
 <body class=" ">
     <div id="wrapper">
@@ -112,7 +112,7 @@
     <script src="/assets/wallet/js/libs/bootstrap.min.js"></script>
     <script src="/assets/wallet/js/mvpready-core.js"></script>
     <script src="/assets/wallet/js/mvpready-admin.js"></script>
-    <script type="text/javascript" src="https://cdn.datatables.net/1.10.24/js/jquery.dataTables.js"></script>
+    <script type="text/javascript" src="/assets/vendor/datatables/1.10.24/js/jquery.dataTables.min.js"></script>
 
     <script>
     $(document).ready(function() {
