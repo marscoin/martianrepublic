@@ -767,6 +767,8 @@
                                     obj.data.duration = $("#slider2").slider('value');
                                     obj.data.threshold = $("#slider3").slider('value');
                                     obj.data.expiration = $("#slider4").slider('value');
+                                    // Binds the record to its author: the chain tracker drops a copy sent by anyone else.
+                                    obj.data.address = '<?= e($public_address) ?>';
                                     var jsonString = JSON.stringify(obj.data);
                                     obj.meta.hash = sha256(jsonString);
                                     jsonString = JSON.stringify(obj);

@@ -762,7 +762,7 @@ def find_proposal_by_ipfs(cur, ipfs_hash):
         return None
     cur.execute(
         "SELECT id, mined, screening_ends_at, voting_ends_at FROM proposals WHERE ipfs_hash = %s OR ipfs_hash LIKE %s "
-        "ORDER BY (voting_ends_at IS NULL), id LIMIT 1",
+        "ORDER BY (mined IS NULL), (voting_ends_at IS NULL), id LIMIT 1",
         (ipfs_hash, f"%/{ipfs_hash}"),
     )
     return cur.fetchone()
@@ -1406,23 +1406,38 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         logger.warning(f"Proposal {txid} of user {userid} dropped: {reason}")
         return
 
+    named = ipfs_data['data'].get('address')
+    if named is not None and named != addr:
+        logger.warning(f"Proposal {txid} of user {userid} dropped: its record names {named or 'no address'}, not its sender {addr}")
+        return
+
     # The website records a proposal as soon as it is published. When this
     # tracker later sees the same transaction mined, it confirms that row
     # instead of creating a second proposal (and a second forum thread).
     # Only the author's own record is confirmed, and the chain decides its
-    # transaction, address and the feed entry.
-    cur.execute("SELECT id, user_id, ipfs_hash, title, description, category, tier, mined FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
-    existing = cur.fetchone()
-    if existing:
-        if existing['user_id'] != userid or str(existing['ipfs_hash'] or '').rstrip('/').split('/')[-1] != body:
-            logger.warning(f"Proposal {existing['id']} not confirmed by {txid}: it was recorded for user {existing['user_id']} "
-                           f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
-            return
-        if existing['mined'] is None:
-            confirm_precreated_proposal(cur, existing, fields, addr, txid, blockdate)
-            cur.execute(FEED_UPSERT, (addr, userid, head, fields['title'], embedded_link, txid, height, blockdate))
-        logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
+    # transaction, address and the feed entry. The first record mined wins;
+    # a row another account recorded on the website for a transaction that
+    # is not mined (it may never be) does not stand in the author's way.
+    cur.execute("SELECT id, user_id, ipfs_hash, title, description, category, tier, mined FROM proposals "
+                "WHERE txid = %s OR ipfs_hash = %s ORDER BY (mined IS NULL), id", (txid, embedded_link))
+    rows = list(cur.fetchall())
+    this_record = lambda row: str(row['ipfs_hash'] or '').rstrip('/').split('/')[-1] == body
+    mined_rows = [row for row in rows if row['mined'] is not None]
+    if mined_rows:
+        first = mined_rows[0]
+        if first['user_id'] != userid or not this_record(first):
+            logger.warning(f"Proposal {txid} of user {userid} not recorded: proposal {first['id']} with this record was mined "
+                           f"for user {first['user_id']} first")
         return
+    own = [row for row in rows if row['user_id'] == userid and this_record(row)]
+    if own:
+        confirm_precreated_proposal(cur, own[0], fields, addr, txid, blockdate)
+        cur.execute(FEED_UPSERT, (addr, userid, head, fields['title'], embedded_link, txid, height, blockdate))
+        logger.info(f"Proposal {own[0]['id']} confirmed on chain by txid: {txid}")
+        return
+    if rows:
+        logger.warning(f"Proposal {txid} of user {userid}: the website's unconfirmed record(s) "
+                       f"{', '.join(str(row['id']) for row in rows)} of another account are left as they are")
 
     author_name = basic_plane(get_author_name_by_user_id(cur, userid) or '')[:50]  # proposals.author is 50 characters
     if not author_name:

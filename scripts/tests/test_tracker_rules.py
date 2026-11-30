@@ -754,14 +754,40 @@ class Proposals(TrackerTestCase):
         self.assertEqual(self.db.one('SELECT txid FROM proposals')['txid'], first)
         self.assertEqual(len(self.feed('PR')), 1)
 
-    def test_someone_elses_precreated_proposal_is_not_confirmed(self):
+    def test_someone_elses_precreated_proposal_is_not_confirmed_and_does_not_block_the_author(self):
+        # Another citizen recorded the author's CID on the website first,
+        # from a transaction of their own that is not mined.
         author = self.user(A('author'), citizen=True, ct_block=10)
         other = self.user(A('other'), citizen=True, ct_block=10)
         proposal = self.precreated(other, 'b' * 64)
-        with self.assertLogs(tracker.logger, 'WARNING'):
-            self.record(f'PR_{self.CID}', A('author'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            txid = self.record(f'PR_{self.CID}', A('author'))
+        self.assertIn('of another account are left as they are', ' '.join(logs.output))
         self.assertIsNone(self.db.one('SELECT mined FROM proposals WHERE id = ?', (proposal,))['mined'])
-        self.assertEqual(self.feed('PR'), [])
+        mine = self.db.one('SELECT * FROM proposals WHERE user_id = ?', (author,))
+        self.assertEqual((mine['txid'], mine['status']), (txid, 'screening'))
+        self.assertIsNotNone(mine['mined'])
+        self.assertEqual([row['userid'] for row in self.feed('PR')], [author])
+        # Votes on this record go to the mined proposal.
+        self.assertEqual(tracker.find_proposal_by_ipfs(self.db, self.CID)['id'], mine['id'])
+
+    def test_the_first_proposal_mined_with_a_record_wins(self):
+        self.user(A('first'), citizen=True, ct_block=10)
+        second = self.user(A('second'), citizen=True, ct_block=10)
+        self.record(f'PR_{self.CID}', A('first'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(f'PR_{self.CID}', A('second'))
+        self.assertIn('was mined for user', ' '.join(logs.output))
+        self.assertEqual(self.db.all('SELECT * FROM proposals WHERE user_id = ?', (second,)), [])
+
+    def test_a_proposal_record_naming_another_address_is_dropped(self):
+        # The website now names the author's civic address in the record.
+        self.user(A('copier'), citizen=True, ct_block=10)
+        self.ipfs[self.CID] = {'data': {'title': 'Open the greenhouse', 'category': 'poll', 'address': A('author')}}
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(f'PR_{self.CID}', A('copier'))
+        self.assertIn('names ' + A('author'), ' '.join(logs.output))
+        self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
 
     def test_a_proposal_first_seen_on_chain_is_created(self):
         author = self.user(A('author'), citizen=True, ct_block=10)
