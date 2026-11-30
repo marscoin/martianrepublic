@@ -32,6 +32,8 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
     $this->createProposalTables();
     $this->createPublicationTable();
     $this->createInventoryTable();
+    (require database_path('migrations/2026_03_31_000001_create_civic_wallet_migrations_table.php'))->up();
+    (require database_path('migrations/2026_11_30_000001_create_civic_moves_table.php'))->up();
 });
 
 // Helper to create a fully set-up user with wallet

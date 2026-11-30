@@ -747,9 +747,9 @@
                                         <i class="fa fa-lock-open"></i> Unlock
                                     </button>
                                     @php
-                                        $hasOnChainActivity = \App\Models\Feed::where('userid', Auth::id())->whereIn('tag', ['GP', 'CT', 'ED'])->exists();
+                                        $hasCivicHistory = \App\Models\CivicMove::accountHasCivicHistory(Auth::id());
                                     @endphp
-                                    @if(!$hasOnChainActivity)
+                                    @if(!$hasCivicHistory)
                                     <button type="button" class="vault-btn-sm danger" onclick="resetCivicWallet({{ $civic_wallet->id }})">
                                         <i class="fa fa-rotate"></i> Reset
                                     </button>

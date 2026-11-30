@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Wallet;
 use App\Http\Controllers\Controller;
 use App\Includes\AppHelper;
 use App\Models\Citizen;
+use App\Models\CivicMove;
 use App\Models\CivicWallet;
-use App\Models\Feed;
 use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\Proposal;
@@ -559,14 +559,16 @@ class DashboardController extends Controller
             $uid = Auth::user()->id;
             $walletid = $request->input('hdwallet_id');
 
-            // Civic wallet reset (only if no on-chain activity)
+            // Civic wallet reset: only for an account with no civic history
+            // (no on-chain civic activity, no migration or move ever). Anything
+            // else moves only through the app, confirmed by email.
             if ($request->input('civic_reset')) {
-                $hasActivity = Feed::where('userid', $uid)->whereIn('tag', ['GP', 'CT', 'ED'])->exists();
-                if ($hasActivity) {
-                    return response()->json(['error' => 'Cannot reset: on-chain civic activity exists'], 403);
+                if (CivicMove::accountHasCivicHistory($uid)) {
+                    return response()->json(['error' => 'Cannot reset: this civic identity has on-chain activity or has been moved before. Use "Move to a new wallet" in the Martian Republic app.'], 403);
                 }
                 $civic = CivicWallet::where('id', $walletid)->where('user_id', $uid)->first();
                 if ($civic) {
+                    Log::warning("Civic wallet reset on the website: user {$uid}, address {$civic->public_addr}");
                     $profile = Profile::where('userid', $uid)->first();
                     if ($profile) {
                         $profile->civic_wallet_open = 0;
@@ -623,6 +625,16 @@ class DashboardController extends Controller
 
                 return redirect('/wallet/dashboard/hd-open')->with('message', 'Wallet Successfully Opened!');
             } elseif (! $civicExists && $profile->civic_wallet_open == 0 && $profile->wallet_open == 0) {
+                // A civic identity that existed before is never re-created at
+                // another address here; that is a move, done in the app.
+                if (CivicMove::accountHasCivicHistory($uid)) {
+                    Log::warning("Refused re-creating a civic wallet on the website: user {$uid}");
+                    $notice = 'This account already had a civic identity. To move it to a new wallet, use "Move to a new wallet" in the Martian Republic app.';
+
+                    return $request->expectsJson()
+                        ? response()->json(['error' => $notice], 403)
+                        : redirect('/wallet/migrate')->with('civic_notice', $notice);
+                }
                 Log::debug('first wallet created has to be civic wallet');
                 $new_civic_wallet = new CivicWallet;
                 if (empty($request->input('password'))) {

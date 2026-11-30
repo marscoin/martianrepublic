@@ -46,6 +46,18 @@ class CivicMove extends Model
     }
 
     /**
+     * Whether the account has a civic history that must not be wiped or
+     * replaced from the website: on-chain civic activity, or any recorded
+     * civic wallet migration or move request.
+     */
+    public static function accountHasCivicHistory(int $userId): bool
+    {
+        return Feed::where('userid', $userId)->whereIn('tag', ['GP', 'CT', 'ED'])->exists()
+            || DB::table('civic_wallet_migrations')->where('user_id', $userId)->exists()
+            || self::where('user_id', $userId)->exists();
+    }
+
+    /**
      * Marks an unanswered request expired once its link has run out.
      */
     public function expireIfDue(): void
