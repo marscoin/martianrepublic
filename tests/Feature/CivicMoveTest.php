@@ -9,6 +9,7 @@ use App\Models\CivicWallet;
 use App\Models\HDWallet;
 use App\Models\MSession;
 use App\Models\Profile;
+use App\Models\RetiredAddress;
 use App\Models\User;
 use App\Services\CivicMove\CivicMoveService;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2026_03_31_000001_create_civic_wallet_migrations_table.php',
         '2026_11_30_000001_create_civic_moves_table.php',
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
+        '2026_11_30_000003_create_retired_addresses_table.php',
     ] as $file) {
         (require database_path('migrations/'.$file))->up();
     }
@@ -473,6 +475,23 @@ test('the browser sign-in refuses an address the account moved away from', funct
 
     expect(User::count())->toBe($users);
     expect(Citizen::where('public_address', $who['address'])->exists())->toBeFalse();
+});
+
+test('the app and browser sign-in refuse a retired address', function () {
+    $who = moveCitizen();
+    RetiredAddress::create(['address' => $who['address'], 'user_id' => $who['user']->id, 'reason' => 'key exposed', 'retired_at' => now()]);
+    $users = User::count();
+
+    $t = time();
+    $message = 'https://martianrepublic.org/api/token?a='.$who['address'].'&t='.$t;
+    $this->postJson('/api/token', ['a' => $who['address'], 't' => $t, 'm' => $message, 's' => $who['key']->signMessage($message, true)])
+        ->assertStatus(403)->assertExactJson(['error' => 'This address has been retired and can no longer sign in.']);
+
+    MSession::create(['sid' => 'sid-retired', 'v' => '', 's' => $who['address']]);
+    $this->get('/api/wauth?sid=sid-retired')->assertRedirect('/login');
+
+    expect(User::count())->toBe($users);
+    expect($who['user']->tokens()->count())->toBe(0);
 });
 
 test('email hints hide the address', function () {

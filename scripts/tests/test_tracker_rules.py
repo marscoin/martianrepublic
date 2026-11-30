@@ -199,6 +199,15 @@ class RetiredAddresses(TrackerTestCase):
         self.assertEqual(tracker.get_user_by_address(self.db, A('alicehd')), alice)
         self.assertIsNone(tracker.get_user_by_address(self.db, A('nobody')))
 
+    def test_a_civic_owner_is_not_displaced_by_a_citizen_record_claiming_the_address(self):
+        # The website once let anyone write any address on their own citizen record.
+        alice = self.user(A('alice'))
+        self.user(A('mallory'), citizen_address=A('alice'))
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alice')), alice)
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        self.record('SP_QmPost', A('alice'))
+        self.assertEqual(len(self.feed('SP', userid=alice)), 1)
+
     def test_a_listed_address_acts_for_nobody(self):
         self.user(A('alice'))
         self.db.insert('retired_addresses', address=A('alice'), reason='key exposed')

@@ -573,17 +573,18 @@ class ApiController extends Controller
         $uid = Auth::user()->id;
         $shortbio = $request->input('shortbio');
         $displayname = $request->input('displayname');
-        $publicaddress = $request->input('publicaddress');
 
         $citcache = Citizen::where('userid', '=', $uid)->first();
         if (is_null($citcache)) {
             $citcache = new Citizen;
         }
 
+        // The address on a citizen record is never taken from the browser:
+        // the chain tracker resolves who signed a record through it. It is
+        // set from the civic address when the application is mined.
         $citcache->userid = $uid;
         $citcache->shortbio = $shortbio;
         $citcache->displayname = $displayname;
-        $citcache->public_address = $publicaddress;
         $citcache->save();
 
         return response()->json(['success' => true]);
@@ -886,12 +887,13 @@ class ApiController extends Controller
 
         // A proposal is recorded ahead of its block only when the node knows
         // the transaction (in its mempool or on chain), it carries this
-        // proposal, and it is signed by the address given, one of the user's
-        // own that is not retired. The chain tracker confirms it when mined,
-        // and creates it itself if this step was refused.
-        $signers = array_values(array_filter($this->ownAddresses($uid), fn ($address) => ! RetiredAddress::isRetired($address)));
-        if (! is_string($public_address) || ! in_array($public_address, $signers, true)) {
-            return response()->json(['error' => 'Proposals must use your own address.'], 403);
+        // proposal, and it is signed by the user's civic address, which is
+        // not retired. (Web wallet addresses can be imported without proof
+        // of the key, so they do not count here.) The chain tracker confirms
+        // it when mined, and creates it itself if this step was refused.
+        $civic = CivicWallet::where('user_id', $uid)->pluck('public_addr')->all();
+        if (! is_string($public_address) || ! in_array($public_address, $civic, true) || RetiredAddress::isRetired($public_address)) {
+            return response()->json(['error' => 'Proposals must be signed with your civic address.'], 403);
         }
         if (! app(CivicTransactionVerifier::class)->carries($txid, 'PR_'.$cid, [$public_address])) {
             return response()->json(['error' => 'The node does not know this proposal transaction. It will be recorded once it is mined.'], 422);

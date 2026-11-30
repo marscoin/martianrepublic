@@ -334,9 +334,12 @@ def find_user_by_address(cur, address):
     The user ID associated with the address or None if not found.
     """
     # Define the queries for each table
+    # The civic wallet comes first: its address is unique and is not taken
+    # from the browser. The website once let anyone write the address on
+    # their own citizen record, so that one must not override a civic owner.
     queries = {
-        'citizen': "SELECT userid FROM citizen WHERE public_address = %s",
-        'civic_wallet': "SELECT user_id FROM civic_wallet WHERE public_addr = %s",
+        'civic_wallet': "SELECT user_id FROM civic_wallet WHERE public_addr = %s LIMIT 1",
+        'citizen': "SELECT userid FROM citizen WHERE public_address = %s LIMIT 1",
         'hd_wallet': "SELECT user_id FROM hd_wallet WHERE public_addr = %s LIMIT 1"
     }
 

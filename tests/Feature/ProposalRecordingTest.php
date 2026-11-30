@@ -247,6 +247,18 @@ test('a proposal must name one of the author\'s own addresses, and not a retired
     expect(Proposal::count())->toBe(0);
 });
 
+test('an imported web wallet address does not make someone else\'s proposal one\'s own', function () {
+    // The real author's transaction is in the mempool. Another user imports
+    // the author's address as a web wallet (no key needed) and races to record it.
+    $intruder = User::forceCreate(['fullname' => 'Intruder', 'email' => 'intruder@example.org', 'password' => 'x']);
+    CivicWallet::create(['user_id' => $intruder->id, 'wallet_type' => 'MARS', 'public_addr' => 'MIntruderCivicXXXXXXXXXXXXXXXXXXXX']);
+    App\Models\HDWallet::create(['user_id' => $intruder->id, 'wallet_type' => 'Imported', 'public_addr' => PROPOSAL_AUTHOR]);
+    $this->actingAs($intruder);
+
+    expect(recordProposal()->getStatusCode())->toBe(403);
+    expect(Proposal::count())->toBe(0);
+});
+
 test('a recorded proposal keeps the verified signer as its address', function () {
     signedInCitizen();
     $proposal = Proposal::find(recordProposal()->getData()->Proposal);

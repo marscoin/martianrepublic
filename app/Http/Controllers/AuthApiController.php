@@ -8,6 +8,7 @@ use App\Models\CivicMove;
 use App\Models\CivicWallet;
 use App\Models\MSession;
 use App\Models\Profile;
+use App\Models\RetiredAddress;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -108,6 +109,9 @@ class AuthApiController extends Controller
                 if (CivicMove::addressMovedAway($mars_session->s)) {
                     return redirect('/login')->withErrors('This civic address has moved to a new wallet.');
                 }
+                if (RetiredAddress::where('address', $mars_session->s)->exists()) {
+                    return redirect('/login')->withErrors('This address has been retired and can no longer sign in.');
+                }
 
                 // Attempt to retrieve a user via the public address
                 $citizen = Citizen::where('public_address', $mars_session->s)->first();
@@ -182,6 +186,10 @@ class AuthApiController extends Controller
                     'error' => 'This civic address has moved to a new wallet.',
                     'moved_to' => CivicMove::movedTo($publicAddress),
                 ], 403);
+            }
+            // Nor an address retired because its key is known to someone else.
+            if (RetiredAddress::where('address', $publicAddress)->exists()) {
+                return response()->json(['error' => 'This address has been retired and can no longer sign in.'], 403);
             }
 
             $wallet = CivicWallet::where('public_addr', $publicAddress)->first();

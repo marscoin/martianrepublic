@@ -7,6 +7,7 @@
 
 use App\Http\Controllers\Wallet\ApiController;
 use App\Includes\AppHelper;
+use App\Models\Citizen;
 use App\Models\CivicWallet;
 use App\Models\Feed;
 use App\Models\HDWallet;
@@ -267,6 +268,27 @@ test('the user\'s own pages see a reported broadcast as pending until it is mine
     // Once the tracker records the mined transaction, it is no longer pending.
     Feed::create(['userid' => $user->id, 'address' => $wallet->public_addr, 'tag' => 'GP', 'txid' => $txid, 'mined' => now()]);
     expect(PendingCivicRecords::has($user->id, 'GP'))->toBeFalse();
+});
+
+test('onboarding details never set the address on a citizen record', function () {
+    ['user' => $user, 'wallet' => $wallet] = createWalletApiUser();
+    (new Citizen)->forceFill(['userid' => $user->id, 'public_address' => $wallet->public_addr])->save();
+    $this->actingAs($user);
+
+    // Someone else's address, as the old page let anyone claim; or none at all,
+    // as the join page sent.
+    app()->make(ApiController::class)->cacheonboarding(new Request(['displayname' => 'ada', 'shortbio' => 'Hi', 'publicaddress' => 'MSomeoneElsesCivicAddressXXXXXXXXX']));
+    app()->make(ApiController::class)->cacheonboarding(new Request(['displayname' => 'ada', 'shortbio' => 'Hi', 'address' => 'MSomeoneElsesCivicAddressXXXXXXXXX']));
+
+    $citizen = Citizen::where('userid', $user->id)->first();
+    expect($citizen->public_address)->toBe($wallet->public_addr);
+    expect($citizen->displayname)->toBe('ada');
+
+    // A new citizen record gets no address from the browser either.
+    ['user' => $other] = createWalletApiUser(['email' => 'other@test.mars']);
+    $this->actingAs($other);
+    app()->make(ApiController::class)->cacheonboarding(new Request(['displayname' => 'bo', 'publicaddress' => 'MSomeoneElsesCivicAddressXXXXXXXXX']));
+    expect(Citizen::where('userid', $other->id)->value('public_address'))->toBeNull();
 });
 
 test('the website no longer has a route that grants citizenship', function () {
