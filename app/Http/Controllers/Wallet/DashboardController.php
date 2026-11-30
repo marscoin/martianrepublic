@@ -430,15 +430,30 @@ class DashboardController extends Controller
                     return redirect('/twofachallenge');
                 }
             }
-            $data = json_decode($request->input('wallet'));
+            // The posted wallet only names which of the user's own wallets to open.
+            // Always load it from the database, scoped to this user.
+            $data = null;
+            $requested = json_decode((string) $request->input('wallet'));
+            if (is_object($requested) && isset($requested->id)) {
+                $requestedAddr = $requested->public_addr ?? null;
+                if ($civic_wallet && (int) $civic_wallet->id === (int) $requested->id
+                    && ($requestedAddr === null || $requestedAddr === $civic_wallet->public_addr)) {
+                    $data = $civic_wallet;
+                } else {
+                    $data = HDWallet::where('id', (int) $requested->id)->where('user_id', $uid)->first();
+                }
+                if (is_null($data)) {
+                    return redirect('/wallet/dashboard/hd');
+                }
+            }
 
             if ($data || ($wallets || $civic_wallet)) {
                 // Fetch wallet info from profile if this is not a newly unlocked wallet
-                if (is_null($data)) {
-                    $data = HDWallet::where('id', '=', $profile->wallet_open)->first();
+                if (is_null($data) && $profile->wallet_open) {
+                    $data = HDWallet::where('id', '=', $profile->wallet_open)->where('user_id', $uid)->first();
                 }
                 if (is_null($data)) {
-                    $data = CivicWallet::where('user_id', '=', $uid)->first();
+                    $data = $civic_wallet;
                 }
                 if (is_null($data)) {
                     $profile->wallet_open = 0;
@@ -459,7 +474,7 @@ class DashboardController extends Controller
                 $view->fullname = Auth::user()->fullname;
                 $view->wallet_open = $data->id;
 
-                $isCivicWalletOpen = $civic_wallet && $data && $civic_wallet->id === $data->id;
+                $isCivicWalletOpen = $data instanceof CivicWallet;
 
                 if ($isCivicWalletOpen) {
                     $profile->wallet_open = 0;
