@@ -12,6 +12,7 @@ uses(TestCase::class)
                 'database/migrations/2025_01_26_202544_create_mars_sessions_table.php',
                 'database/migrations/2026_11_20_000001_add_s_to_mars_sessions_table.php',
                 'database/migrations/2026_11_30_000005_add_expiry_to_mars_sessions_table.php',
+                'database/migrations/2026_11_30_000007_add_browser_to_mars_sessions_table.php',
                 'database/migrations/2025_01_26_202544_create_password_resets_table.php',
                 'database/migrations/2025_01_26_202544_create_profile_table.php',
                 // Only include tables we actually need for auth

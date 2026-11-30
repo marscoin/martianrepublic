@@ -12,6 +12,7 @@ use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\RetiredAddress;
 use App\Models\User;
+use App\Services\TwoFactorSession;
 use App\Services\WalletKeyProof;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2025_01_26_202544_create_mars_sessions_table.php',
         '2026_11_20_000001_add_s_to_mars_sessions_table.php',
         '2026_11_30_000005_add_expiry_to_mars_sessions_table.php',
+        '2026_11_30_000007_add_browser_to_mars_sessions_table.php',
         '2026_03_31_000001_create_civic_wallet_migrations_table.php',
         '2026_11_30_000001_create_civic_moves_table.php',
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
@@ -184,7 +186,7 @@ test('the challenge needs a valid address and a verified session', function () {
     $ada = registrant();
 
     $this->actingAsVerified($ada)->postJson('/wallet/key-challenge', ['address' => 'not-an-address'])->assertStatus(422);
-    session()->forget(\App\Services\TwoFactorSession::KEY);
+    session()->forget(TwoFactorSession::KEY);
     $this->actingAs($ada)->postJson('/wallet/key-challenge', ['address' => proofKey()->getAddress()])->assertForbidden();
 });
 

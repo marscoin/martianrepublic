@@ -59,6 +59,7 @@ class MSession extends Model
             'sid' => now()->timestamp.'_'.bin2hex(random_bytes(10)),
             'v' => '',
             'created_at' => now(),
+            'browser' => self::describeBrowser(request()->userAgent()),
         ]);
         $session->save();
         session()->put(self::SESSION_KEY, $session->sid);
@@ -92,6 +93,53 @@ class MSession extends Model
     {
         return $this->s !== null && $this->s !== '' && $this->signed_at !== null
             && $this->signed_at->gt(now()->subSeconds(self::USE_WITHIN_SECONDS));
+    }
+
+    /**
+     * What the app shows before signing a code: which kind of browser asked
+     * for it, when, and until when it can be signed. Null for a code that
+     * is unknown, expired or already signed. Never the IP address.
+     *
+     * @return array{browser: string, requested_at: string, expires_at: string}|null
+     */
+    public static function infoFor(string $sid): ?array
+    {
+        $session = self::find($sid);
+        if (! $session || ! $session->acceptsSignature()) {
+            return null;
+        }
+
+        return [
+            'browser' => $session->browser ?: 'Unknown browser',
+            'requested_at' => $session->created_at->utc()->toIso8601ZuluString(),
+            'expires_at' => $session->created_at->copy()->addSeconds(self::SIGN_WITHIN_SECONDS)->utc()->toIso8601ZuluString(),
+        ];
+    }
+
+    /** "Chrome on Linux" from a user agent: the family and system only. */
+    public static function describeBrowser(?string $userAgent): string
+    {
+        $ua = (string) $userAgent;
+        $browser = match (true) {
+            str_contains($ua, 'Edg/') || str_contains($ua, 'EdgA/') || str_contains($ua, 'EdgiOS/') => 'Edge',
+            str_contains($ua, 'OPR/') || str_contains($ua, 'Opera') => 'Opera',
+            str_contains($ua, 'SamsungBrowser/') => 'Samsung Internet',
+            str_contains($ua, 'Firefox/') || str_contains($ua, 'FxiOS/') => 'Firefox',
+            str_contains($ua, 'Chrome/') || str_contains($ua, 'CriOS/') || str_contains($ua, 'Chromium/') => 'Chrome',
+            str_contains($ua, 'Safari/') && str_contains($ua, 'Version/') => 'Safari',
+            default => 'Unknown browser',
+        };
+        $system = match (true) {
+            str_contains($ua, 'iPhone') || str_contains($ua, 'iPad') || str_contains($ua, 'iPod') => 'iOS',
+            str_contains($ua, 'Android') => 'Android',
+            str_contains($ua, 'CrOS') => 'ChromeOS',
+            str_contains($ua, 'Windows') => 'Windows',
+            str_contains($ua, 'Mac OS X') || str_contains($ua, 'Macintosh') => 'macOS',
+            str_contains($ua, 'Linux') || str_contains($ua, 'X11') => 'Linux',
+            default => null,
+        };
+
+        return $system ? "{$browser} on {$system}" : $browser;
     }
 
     /**

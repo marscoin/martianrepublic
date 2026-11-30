@@ -31,6 +31,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         '2025_01_26_202544_create_mars_sessions_table.php',
         '2026_11_20_000001_add_s_to_mars_sessions_table.php',
         '2026_11_30_000005_add_expiry_to_mars_sessions_table.php',
+        '2026_11_30_000007_add_browser_to_mars_sessions_table.php',
         '2026_03_31_000001_create_civic_wallet_migrations_table.php',
         '2026_11_30_000001_create_civic_moves_table.php',
         '2026_11_30_000002_add_session_epoch_to_users_table.php',
@@ -280,3 +281,59 @@ test('a citizen address of an account with another civic wallet is refused, not 
     $this->assertGuest();
     expect(User::where('email', $key->getAddress().'@martianrepublic.org')->exists())->toBeFalse();
 });
+
+test('the app can see which browser asked for an unsigned code, and nothing else', function () {
+    $this->withHeader('User-Agent', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+        ->withServerVariables(['REMOTE_ADDR' => '203.0.113.77'])
+        ->get('/login');
+    $sid = session(MSession::SESSION_KEY);
+    session()->flush();
+
+    $info = $this->getJson('/api/qrlogin/info?sid='.$sid)->assertOk()
+        ->assertExactJson([
+            'browser' => 'Chrome on Linux',
+            'requested_at' => now()->utc()->toIso8601ZuluString(),
+            'expires_at' => now()->addSeconds(MSession::SIGN_WITHIN_SECONDS)->utc()->toIso8601ZuluString(),
+        ]);
+    expect($info->getContent())->not->toContain('203.0.113.77');
+    // Nothing was bound to the asking client.
+    expect(session(MSession::SESSION_KEY))->toBeNull();
+});
+
+test('signed, expired, unknown and malformed codes have no info', function () {
+    $key = qrKey();
+    qrCitizen($key);
+    [$sid, $c, $t] = qrShown();
+    $this->getJson('/api/qrlogin/info?sid='.$sid)->assertOk();
+
+    qrSign($this, $key, $sid, $c, $t)->assertOk();
+    $this->getJson('/api/qrlogin/info?sid='.$sid)->assertNotFound()->assertExactJson(['error' => 'No such sign-in code.']);
+
+    session()->flush();
+    [$sid] = qrShown();
+    Carbon::setTestNow(now()->addSeconds(MSession::SIGN_WITHIN_SECONDS + 1));
+    $this->getJson('/api/qrlogin/info?sid='.$sid)->assertNotFound();
+
+    $this->getJson('/api/qrlogin/info?sid=1700000000_'.str_repeat('a', 20))->assertNotFound();
+    $this->getJson('/api/qrlogin/info?sid[]=x')->assertNotFound();
+    $this->getJson('/api/qrlogin/info')->assertNotFound();
+});
+
+test('the info is rate limited', function () {
+    for ($i = 0; $i < 30; $i++) {
+        $this->getJson('/api/qrlogin/info?sid=1_'.str_repeat('a', 20))->assertNotFound();
+    }
+    $this->getJson('/api/qrlogin/info?sid=1_'.str_repeat('a', 20))->assertStatus(429);
+});
+
+test('browsers are named by family and system only', function (string $agent, string $name) {
+    expect(MSession::describeBrowser($agent))->toBe($name);
+})->with([
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0', 'Edge on Windows'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15', 'Safari on macOS'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', 'Safari on iOS'],
+    ['Mozilla/5.0 (Android 14; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0', 'Firefox on Android'],
+    ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Chrome on ChromeOS'],
+    ['curl/8.4.0', 'Unknown browser'],
+    ['', 'Unknown browser'],
+]);

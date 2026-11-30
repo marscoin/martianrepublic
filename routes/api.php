@@ -30,6 +30,8 @@ Route::get('/feed/citizen', [FeedApiController::class, 'allCitizen'])->name('api
 Route::get('/feed/applicant', [FeedApiController::class, 'allApplicants'])->name('api_allapplicants');
 Route::get('/feed', [FeedApiController::class, 'allFeed'])->name('api_allfeed');
 Route::post('/marsauth', [AuthApiController::class, 'marsAuth'])->middleware('throttle:10,1')->name('api_marsauth');
+// What the app shows before signing a QR code (docs/QR_LOGIN.md). No sign-in.
+Route::get('/qrlogin/info', [AuthApiController::class, 'qrLoginInfo'])->middleware('throttle:30,1')->name('api_qrlogin_info');
 
 Route::get('/citizen/{address}', [FeedApiController::class, 'showCitizen'])->name('api_show');
 

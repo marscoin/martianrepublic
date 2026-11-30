@@ -98,6 +98,20 @@ class AuthApiController extends Controller
     }
 
     /**
+     * For the app, before it signs a QR code: which kind of browser asked
+     * for the code, when, and until when. See docs/QR_LOGIN.md.
+     */
+    public function qrLoginInfo(Request $request)
+    {
+        $sid = $request->query('sid');
+        $info = is_string($sid) && preg_match('/^\d{1,12}_[0-9a-f]{20}$/', $sid) ? MSession::infoFor($sid) : null;
+
+        return $info
+            ? response()->json($info)
+            : response()->json(['error' => 'No such sign-in code.'], 404);
+    }
+
+    /**
      * Polled by the login page: has the app signed this browser's code?
      * Only the browser session that asked for the code learns the answer.
      */
