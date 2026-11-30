@@ -40,6 +40,15 @@ test('response includes Content-Security-Policy header', function () {
     expect($csp)->toContain("default-src 'self'");
 });
 
+test('CSP allows WebSockets only to the ballot host and no plugins', function () {
+    $csp = $this->get('/')->headers->get('Content-Security-Policy');
+    preg_match('/connect-src ([^;]*)/', $csp, $connect);
+
+    expect(preg_split('/\s+/', trim($connect[1])))->toContain('wss://martianrepublic.org')->not->toContain('wss:');
+    expect($connect[1])->not->toContain('127.0.0.1');
+    expect($csp)->toContain("object-src 'none'")->toContain("form-action 'self'")->toContain("base-uri 'self'");
+});
+
 test('CSP header contains sentry-cdn.com', function () {
     $response = $this->get('/');
     $csp = $response->headers->get('Content-Security-Policy');
