@@ -214,7 +214,7 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/api/closewallet', [App\Http\Controllers\Wallet\ApiController::class, 'closewallet']);
     Route::post('/api/cacheproposal', [App\Http\Controllers\Wallet\ApiController::class, 'cacheproposal']);
     Route::post('/api/cacheonboarding', [App\Http\Controllers\Wallet\ApiController::class, 'cacheonboarding']);
-    Route::post('/api/removelog', [App\Http\Controllers\Wallet\ApiController::class, 'removepinlog']);
+    Route::post('/api/removelog', [App\Http\Controllers\Wallet\ApiController::class, 'removepinlog'])->middleware('throttle:10,1');
     Route::post('/api/rejection', [App\Http\Controllers\Wallet\ApiController::class, 'rejectApplication']);
     Route::post('/api/balance', [App\Http\Controllers\Wallet\ApiController::class, 'getBalance']);
     Route::post('/api/price', [App\Http\Controllers\Wallet\ApiController::class, 'getPrice']);

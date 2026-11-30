@@ -239,11 +239,16 @@ class ApiController extends Controller
             ->header('Content-Type', 'application/json;');
     }
 
+    /**
+     * Unpin one of the user's own logbook publications. Only a publication
+     * recorded for this user can be removed, and its content stays pinned
+     * while any other user's publication still refers to it.
+     */
     public function removepinlog(Request $request)
     {
         $cid = $request->input('cid'); // The CID to unpin
 
-        if (! $cid) {
+        if (! $cid || ! is_string($cid)) {
             return response()->json(['error' => 'CID is required'], 400);
         }
 
@@ -252,53 +257,34 @@ class ApiController extends Controller
             return response()->json(['error' => 'Invalid CID format'], 400);
         }
 
-        // Verify the publication belongs to the current user
         $uid = Auth::user()->id;
-        $publication = Publication::where('ipfs_hash', $cid)->first();
-        if ($publication && $publication->userid != $uid) {
-            return response()->json(['error' => 'Unauthorized: you can only remove your own publications.'], 403);
+        $publication = Publication::where('ipfs_hash', $cid)->where('userid', $uid)->first();
+        if (! $publication) {
+            Log::warning('removelog refused: no publication of this user', ['user' => $uid, 'cid' => $cid]);
+
+            return response()->json(['error' => 'Publication not found.'], 404);
         }
 
-        $ipfsApiUrl = config('blockchain.ipfs.api_url').'/api/v0/pin/rm?arg='.urlencode($cid).'&recursive=true';
-        Log::debug($ipfsApiUrl);
-        try {
-            // Initialize cURL session
-            $ch = curl_init();
-            curl_setopt($ch, CURLOPT_URL, $ipfsApiUrl);
-            curl_setopt($ch, CURLOPT_VERBOSE, true);
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'POST'); // Ensure this is POST
+        $sharedWithOthers = Publication::where('ipfs_hash', $cid)->where('userid', '!=', $uid)->exists();
+        if (! $sharedWithOthers) {
+            $ipfsApiUrl = config('blockchain.ipfs.api_url').'/api/v0/pin/rm?arg='.urlencode($cid).'&recursive=true';
+            try {
+                $response = Http::timeout(30)->post($ipfsApiUrl);
+                // Content that is no longer pinned is as good as unpinned.
+                if (! $response->successful() && ! str_contains((string) $response->json('Message'), 'not pinned')) {
+                    Log::warning('removelog: IPFS refused to unpin', ['user' => $uid, 'cid' => $cid, 'status' => $response->status()]);
 
-            $response = curl_exec($ch);
-            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-            Log::debug($response);
-
-            if ($httpCode != 200) {
-                // Error handling, IPFS might return error messages as JSON
-                $errorMsg = "Failed to unpin CID. HTTP status code: $httpCode";
-                if ($responseJson = json_decode($response)) {
-                    if (! empty($responseJson->Message)) {
-                        $errorMsg = $responseJson->Message;
-                    }
+                    return response()->json(['error' => 'Failed to unpin the publication. Please try again later.'], 502);
                 }
-                throw new \Exception($errorMsg);
-            }
+            } catch (\Throwable $e) {
+                report($e);
 
-            $publicationDeleted = Publication::where('ipfs_hash', $cid)->delete();
-            if (! $publicationDeleted) {
-                throw new \Exception('Failed to delete publication from the database.');
+                return response()->json(['error' => 'Failed to unpin the publication. Please try again later.'], 502);
             }
-
-        } catch (\Exception $e) {
-            // Handle error; possibly log it and return a user-friendly message
-            return response()->json(['error' => $e->getMessage()], 500);
         }
 
-        // Close cURL session
-        curl_close($ch);
+        Publication::where('ipfs_hash', $cid)->where('userid', $uid)->delete();
 
-        // Respond to the client
         return response()->json(['message' => "Successfully unpinned CID: $cid"], 200)
             ->header('Content-Type', 'application/json;');
     }
