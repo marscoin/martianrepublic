@@ -650,6 +650,8 @@ img { max-width: 100%; height: auto; }
 
 <p>The proposer selects the tier when drafting their proposal. But any citizen can <strong>challenge the classification</strong> during a mandatory screening period before voting begins. If challenged, a simple majority of responding citizens can reclassify the proposal (bumping it up, never down). If nobody challenges, the original classification stands.</p>
 
+<p>Each citizen can challenge a proposal once (the proposer cannot), and only one challenge is open at a time. A challenge stays open for 48 hours or until screening ends, whichever comes first; then it is decided by the votes cast on it, and the proposal moves on to voting on schedule. A challenge cannot hold a proposal back.</p>
+
 <p>This is lightweight and self-correcting. Attempting to game the tier system by submitting a Constitutional change as an Operational proposal becomes a reputational cost &mdash; everyone can see you tried, and the community corrects it before any damage is done.</p>
 
 <h2>Dynamic Quorum: Growing With the Colony</h2>

@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Includes\GovernanceTiers;
+use App\Models\Feed;
+use App\Models\Profile;
 use App\Models\Proposal;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -20,6 +23,10 @@ class ProposalService
     public function syncPhases(): void
     {
         $now = now();
+
+        // Tier challenges that have run their course end first, so their
+        // proposals move on with the others.
+        $this->resolveChallenges();
 
         // Screening → voting
         Proposal::where('status', 'screening')
@@ -48,6 +55,143 @@ class ProposalService
             ->whereNotNull('sunset_at')
             ->where('sunset_at', '<=', $now)
             ->update(['status' => 'sunset', 'active' => 0]);
+    }
+
+    /**
+     * How long a tier challenge stays open at most. It also ends when the
+     * proposal's screening period ends, whichever comes first.
+     */
+    public const CHALLENGE_HOURS = 48;
+
+    /**
+     * Who may challenge a proposal's tier: a citizen as the chain tracker
+     * counts them (a mined citizenship record, or the profile flag the
+     * tracker sets), as CivicMove\MoveRequests::isCitizen.
+     */
+    public function isCitizen(int $userId): bool
+    {
+        return Feed::where('userid', $userId)->where('tag', 'CT')->whereNotNull('mined')->exists()
+            || (int) Profile::where('userid', $userId)->value('citizen') === 1;
+    }
+
+    /**
+     * When a challenge filed now ends: 48 hours later, or at the end of
+     * the proposal's screening, whichever is first.
+     */
+    public function challengeExpiry(Proposal $proposal): Carbon
+    {
+        $expires = now()->addHours(self::CHALLENGE_HOURS);
+        if (! empty($proposal->screening_ends_at)) {
+            $expires = $expires->min(Carbon::parse($proposal->screening_ends_at));
+        }
+
+        return $expires;
+    }
+
+    /**
+     * End the tier challenges whose time is up, so that no challenge holds
+     * a proposal in 'challenged' for good. Runs whenever phases sync
+     * (every Congress page and API read); no scheduler is needed.
+     *
+     * A challenge is due at its expires_at, or when its proposal's screening
+     * has ended. It is decided by the citizens' challenge votes: more votes
+     * to reclassify than to keep raises the tier ('reclassified'); otherwise
+     * the tier stands ('upheld', or 'expired' when nobody voted). Either
+     * way the proposal returns from 'challenged' to 'screening', and moves
+     * to voting when its screening ends.
+     */
+    public function resolveChallenges(): void
+    {
+        $now = now();
+
+        DB::table('proposal_challenges')
+            ->where('status', 'open')
+            ->where(fn ($q) => $q->whereNull('expires_at')
+                ->orWhere('expires_at', '<=', $now)
+                ->orWhereExists(fn ($p) => $p->from('proposals')
+                    ->whereColumn('proposals.id', 'proposal_challenges.proposal_id')
+                    ->whereNotNull('proposals.screening_ends_at')
+                    ->where('proposals.screening_ends_at', '<=', $now)))
+            ->orderBy('id')
+            ->get()
+            ->each(fn ($challenge) => $this->resolveChallenge($challenge));
+
+        // A proposal left 'challenged' with no open challenge (as every
+        // challenge filed before challenges could end) returns to screening.
+        Proposal::where('status', 'challenged')
+            ->whereNotExists(fn ($q) => $q->from('proposal_challenges')
+                ->whereColumn('proposal_challenges.proposal_id', 'proposals.id')
+                ->where('proposal_challenges.status', 'open'))
+            ->update(['status' => 'screening']);
+    }
+
+    private function resolveChallenge(object $challenge): void
+    {
+        DB::transaction(function () use ($challenge) {
+            $votes = DB::table('challenge_votes')
+                ->where('challenge_id', $challenge->id)
+                ->selectRaw('vote, COUNT(*) as n')
+                ->groupBy('vote')
+                ->pluck('n', 'vote');
+            $keep = (int) ($votes['keep'] ?? 0);
+            $reclassify = (int) ($votes['reclassify'] ?? 0);
+            $outcome = $reclassify > $keep ? 'reclassified' : ($keep + $reclassify > 0 ? 'upheld' : 'expired');
+
+            $ended = DB::table('proposal_challenges')
+                ->where('id', $challenge->id)
+                ->where('status', 'open')
+                ->update([
+                    'status' => $outcome,
+                    'votes_keep' => $keep,
+                    'votes_reclassify' => $reclassify,
+                    'resolved_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            if ($ended !== 1) {
+                return;
+            }
+
+            $proposal = Proposal::find($challenge->proposal_id);
+            if ($proposal) {
+                if ($outcome === 'reclassified' && GovernanceTiers::isValidReclassification((string) $proposal->tier, (string) $challenge->proposed_tier)) {
+                    $this->reclassify($proposal, $challenge->proposed_tier);
+                }
+                if ($proposal->status === 'challenged') {
+                    $proposal->status = 'screening';
+                }
+                $proposal->save();
+            }
+
+            Log::info('Tier challenge ended', ['challenge' => $challenge->id, 'proposal' => $challenge->proposal_id, 'outcome' => $outcome, 'keep' => $keep, 'reclassify' => $reclassify]);
+        });
+    }
+
+    /**
+     * Raise a proposal to a higher tier: the tier's quorum, threshold,
+     * voting window and sunset, counted from the end of its screening.
+     */
+    private function reclassify(Proposal $proposal, string $tier): void
+    {
+        $config = GovernanceTiers::get($tier);
+        if (! $config) {
+            return;
+        }
+        $proposal->tier = $tier;
+        $proposal->participation = $config['quorum_percent'];
+        $proposal->threshold = $config['threshold'];
+        $proposal->duration = $config['duration_sols'];
+        $proposal->expiration = $config['sunset_sols'];
+
+        if (! empty($proposal->screening_ends_at)) {
+            $screeningEnds = Carbon::parse($proposal->screening_ends_at);
+            $start = GovernanceTiers::TEST_MODE
+                ? $screeningEnds->copy()->subMinutes(GovernanceTiers::SCREENING_DURATION_SOLS * GovernanceTiers::TEST_MODE_MINUTES_PER_SOL)
+                : $screeningEnds->copy()->subDays(GovernanceTiers::SCREENING_DURATION_SOLS);
+            $times = GovernanceTiers::calculateTimestamps($tier, $start);
+            $proposal->voting_ends_at = $times['voting_ends_at'];
+            $proposal->timelock_ends_at = $times['timelock_ends_at'];
+            $proposal->sunset_at = $times['sunset_at'];
+        }
     }
 
     /**

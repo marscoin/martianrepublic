@@ -160,7 +160,7 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/congress/proposal/diff', [CongressController::class, 'proposalDiff']);
     Route::post('/congress/proposal/withdraw', [CongressController::class, 'withdrawProposal']);
     Route::post('/congress/proposal/amend', [CongressController::class, 'amendProposal']);
-    Route::post('/congress/proposal/challenge', [CongressController::class, 'challengeTier']);
+    Route::post('/congress/proposal/challenge', [CongressController::class, 'challengeTier'])->middleware('throttle:5,1');
     Route::post('/congress/ballot/backup-key', [CongressController::class, 'backupBallotKey']);
     Route::post('/congress/ballot/restore-key', [CongressController::class, 'restoreBallotKey']);
     Route::post('/congress/ballot/update-tx', [CongressController::class, 'updateBallotTx']);

@@ -17,6 +17,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Models\Vote;
 use App\Notifications\BallotReadyNotification;
+use App\Services\ProposalService;
 use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -540,63 +541,88 @@ class CongressController extends Controller
     }
 
     /**
-     * Challenge a proposal's tier classification during screening
+     * Challenge a proposal's tier classification during screening.
+     *
+     * Only citizens, never the proposer, once per citizen and proposal, one
+     * open challenge per proposal at a time, upward only. A challenge ends
+     * after 48 hours or when screening ends, whichever is first (see
+     * ProposalService::resolveChallenges), so it cannot hold a proposal.
      */
     public function challengeTier(ChallengeTierRequest $request)
     {
         $validated = $request->validated();
-        $proposalId = $validated['proposalId'];
+        $proposalId = (int) $validated['proposalId'];
         $proposedTier = $validated['proposedTier'];
         $reason = $validated['reason'];
-        $uid = Auth::user()->id;
+        $user = Auth::user();
+        $uid = (int) $user->id;
+        $proposals = app(ProposalService::class);
 
-        $proposal = Proposal::find($proposalId);
-        if (! $proposal) {
-            return response()->json(['success' => false, 'error' => 'Proposal not found'], 404);
+        if ($user->status === 'inactive' || ! $proposals->isCitizen($uid)) {
+            return response()->json(['success' => false, 'error' => 'Only citizens can challenge a proposal\'s tier'], 403);
         }
 
-        // Can't challenge your own proposal
-        if ($proposal->user_id === $uid) {
-            return response()->json(['success' => false, 'error' => 'Cannot challenge your own proposal'], 400);
-        }
+        // Challenges whose time is up end before a new one is weighed.
+        $proposals->resolveChallenges();
 
-        $phase = GovernanceTiers::currentPhase($proposal);
-        if ($phase !== 'screening') {
-            return response()->json(['success' => false, 'error' => 'Can only challenge during screening'], 400);
-        }
+        return DB::transaction(function () use ($proposalId, $proposedTier, $reason, $uid, $proposals) {
+            $proposal = Proposal::whereKey($proposalId)->lockForUpdate()->first();
+            if (! $proposal) {
+                return response()->json(['success' => false, 'error' => 'Proposal not found'], 404);
+            }
 
-        // Validate reclassification (upward only)
-        if (! GovernanceTiers::isValidReclassification($proposal->tier, $proposedTier)) {
-            return response()->json(['success' => false, 'error' => 'Reclassification must be to a higher tier'], 400);
-        }
+            // Can't challenge your own proposal
+            if ((int) $proposal->user_id === $uid) {
+                return response()->json(['success' => false, 'error' => 'Cannot challenge your own proposal'], 400);
+            }
 
-        // Check no existing open challenge
-        $existing = DB::table('proposal_challenges')
-            ->where('proposal_id', $proposalId)
-            ->where('status', 'open')
-            ->first();
-        if ($existing) {
-            return response()->json(['success' => false, 'error' => 'An open challenge already exists'], 400);
-        }
+            $phase = GovernanceTiers::currentPhase($proposal);
+            if ($phase !== 'screening') {
+                return response()->json(['success' => false, 'error' => 'Can only challenge during screening'], 400);
+            }
 
-        DB::table('proposal_challenges')->insert([
-            'proposal_id' => $proposalId,
-            'challenger_user_id' => $uid,
-            'current_tier' => $proposal->tier,
-            'proposed_tier' => $proposedTier,
-            'reason' => $reason,
-            'status' => 'open',
-            'expires_at' => now()->addHours(48),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+            // Validate reclassification (upward only)
+            if (! GovernanceTiers::isValidReclassification((string) $proposal->tier, $proposedTier)) {
+                return response()->json(['success' => false, 'error' => 'Reclassification must be to a higher tier'], 400);
+            }
 
-        $proposal->status = 'challenged';
-        $proposal->save();
+            // One challenge per citizen and proposal, ever.
+            $already = DB::table('proposal_challenges')
+                ->where('proposal_id', $proposalId)
+                ->where('challenger_user_id', $uid)
+                ->exists();
+            if ($already) {
+                return response()->json(['success' => false, 'error' => 'You have already challenged this proposal'], 409);
+            }
 
-        Log::info("Proposal MR-{$proposalId} tier challenged: {$proposal->tier} -> {$proposedTier}");
+            // Check no existing open challenge
+            $existing = DB::table('proposal_challenges')
+                ->where('proposal_id', $proposalId)
+                ->where('status', 'open')
+                ->first();
+            if ($existing) {
+                return response()->json(['success' => false, 'error' => 'An open challenge already exists'], 400);
+            }
 
-        return response()->json(['success' => true, 'message' => "Challenge submitted: reclassify to {$proposedTier}"]);
+            DB::table('proposal_challenges')->insert([
+                'proposal_id' => $proposalId,
+                'challenger_user_id' => $uid,
+                'current_tier' => $proposal->tier,
+                'proposed_tier' => $proposedTier,
+                'reason' => $reason,
+                'status' => 'open',
+                'expires_at' => $proposals->challengeExpiry($proposal),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $proposal->status = 'challenged';
+            $proposal->save();
+
+            Log::info("Proposal MR-{$proposalId} tier challenged by user {$uid}: {$proposal->tier} -> {$proposedTier}");
+
+            return response()->json(['success' => true, 'message' => "Challenge submitted: reclassify to {$proposedTier}"]);
+        });
     }
 
     /**

@@ -138,6 +138,9 @@ trait CreatesTestDatabase
             $table->string('txid', 200)->nullable();
             $table->timestamps();
         });
+
+        // Tier challenges (read by ProposalService::syncPhases).
+        (require database_path('migrations/2026_03_27_000002_create_proposal_challenges_tables.php'))->up();
     }
 
     protected function createBallotTable($schema = null): void
