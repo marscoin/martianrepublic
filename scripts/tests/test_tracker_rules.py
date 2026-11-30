@@ -468,6 +468,31 @@ class CivicAddressOnly(TrackerTestCase):
         self.record('LB_QmPaper', A('owner'))
         self.assertEqual(len(self.feed('LB')), 1)
 
+    def publication(self, userid):
+        return self.db.one('SELECT notarized_at, blockid FROM publications WHERE userid = ?', (userid,))
+
+    def test_a_member_cannot_restamp_someone_elses_publication(self):
+        # Review M4: the update matched the IPFS hash alone.
+        owner = self.user(A('owner'))
+        self.user(A('stranger'))
+        self.db.insert('publications', userid=owner, title='paper', ipfs_hash='QmPaper', notarized_at='2026-01-01 00:00:00', blockid=50)
+        self.record('LB_QmPaper', A('stranger'), height=999)
+        self.assertEqual(self.publication(owner), {'notarized_at': '2026-01-01 00:00:00', 'blockid': 50})
+
+    def test_nobody_can_stamp_someone_elses_unnotarized_publication(self):
+        owner = self.user(A('owner'))
+        self.user(A('stranger'))
+        self.db.insert('publications', userid=owner, title='paper', ipfs_hash='QmPaper')
+        self.record('LB_QmPaper', A('stranger'), height=999)
+        self.assertEqual(self.publication(owner), {'notarized_at': None, 'blockid': None})
+
+    def test_the_first_notarization_stands(self):
+        owner = self.user(A('owner'))
+        self.db.insert('publications', userid=owner, title='paper', ipfs_hash='QmPaper')
+        self.record('LB_QmPaper', A('owner'), height=120)
+        self.record('LB_QmPaper', A('owner'), height=999)
+        self.assertEqual(self.publication(owner)['blockid'], 120)
+
 class Applications(TrackerTestCase):
     def application(self, cid='QmApplication', **data):
         self.ipfs[cid] = {'data': dict({'firstName': 'Ada', 'lastName': 'Vance', 'displayName': 'ada', 'bio': 'Hi',

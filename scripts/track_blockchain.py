@@ -1128,13 +1128,15 @@ def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockda
     cur.execute(insert_feed_query, (addr, userid, head, "", embedded_link, txid, height, blockdate))
     logger.info(f"Successfully cached LogBook entry for txid: {txid}")
 
-    # Update the publications table if there's a matching ipfs_hash
+    # Stamp the author's own publication with this IPFS hash, once: another
+    # member's entry naming the same document stamps nothing, and a later
+    # entry does not move the first notarization.
     update_publications_query = """
-    UPDATE publications 
+    UPDATE publications
     SET notarized_at = %s, blockid = %s, updated_at = NOW()
-    WHERE ipfs_hash = %s;
+    WHERE ipfs_hash = %s AND userid = %s AND notarized_at IS NULL;
     """
-    cur.execute(update_publications_query, (blockdate, height, body))
+    cur.execute(update_publications_query, (blockdate, height, body, userid))
     if cur.rowcount > 0:  # Check if any row was updated
         logger.info(f"Successfully updated publications entry for IPFS hash: {body}")
     else:
