@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -152,7 +153,7 @@ trait CreatesTestDatabase
     /** Sets how far the chain tracker has counted votes (tracker_state.settled_median_time, UTC). */
     protected function trackerSettledAt(?string $settledMedianTime): void
     {
-        \Illuminate\Support\Facades\DB::table('tracker_state')->updateOrInsert(['id' => 1], [
+        DB::table('tracker_state')->updateOrInsert(['id' => 1], [
             'height' => 1000000,
             'block_hash' => str_repeat('0', 64),
             'block_time' => $settledMedianTime ?? '2026-01-01 00:00:00',

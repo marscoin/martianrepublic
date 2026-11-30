@@ -5,6 +5,7 @@
  * fails the one-citizen-one-vote rule. Read only.
  */
 
+use App\Console\Commands\ReviewVoteIssuancesCommand;
 use App\Services\BlockchainRpc;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -102,7 +103,7 @@ test('it reports retired addresses, non-citizens and too few participants', func
     DB::table('civic_wallet')->insert(['user_id' => 3, 'public_addr' => 'Mcarol']); // no citizenship
     DB::table('retired_addresses')->insert(['address' => 'Mbob', 'user_id' => 2]);
 
-    $command = app(\App\Console\Commands\ReviewVoteIssuancesCommand::class);
+    $command = app(ReviewVoteIssuancesCommand::class);
     expect($command->examineIssuance($this->chain, $this->chain->issuance(['Malice', 'Mbob', 'Mdave'])))->toBe('Mbob is retired');
     expect($command->examineIssuance($this->chain, $this->chain->issuance(['Malice', 'Mcarol', 'Mdave'])))->toBe('user 3 is not a citizen');
     expect($command->examineIssuance($this->chain, $this->chain->issuance(['Malice', 'Mcarol'])))->toBe('fewer than 3 participants');
