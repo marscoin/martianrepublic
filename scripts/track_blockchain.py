@@ -53,8 +53,13 @@ import vote_validation
 import record_author
 import message_signature
 
-# Load environment variables
-load_dotenv("../.env")
+# Load environment variables. Settings already in the environment win (the
+# service may pass them from an EnvironmentFile, see deploy/); a .env the
+# service's user may not read is skipped.
+try:
+    load_dotenv("../.env")
+except OSError:
+    pass
 
 # Set up logging
 import logging
@@ -66,7 +71,7 @@ logger.setLevel(logging.INFO)
 logger.propagate = True
 
 # File handler for logging into a file
-file_handler = TimedRotatingFileHandler('./track_marscoin.log', when='midnight', interval=1, backupCount=10, encoding='utf-8')
+file_handler = TimedRotatingFileHandler(os.getenv('TRACKER_LOG_FILE', './track_marscoin.log'), when='midnight', interval=1, backupCount=10, encoding='utf-8')
 file_handler.setLevel(logging.INFO)
 formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 file_handler.setFormatter(formatter)

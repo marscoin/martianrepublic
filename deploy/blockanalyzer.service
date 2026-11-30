@@ -1,0 +1,53 @@
+# The chain tracker as a dedicated, unprivileged user (review L5: it ran as
+# root). Not installed by any script: see docs/TRACKER.md, "Running as its
+# own user", for the steps, and apply them by hand.
+#
+#   /etc/systemd/system/blockanalyzer.service
+
+[Unit]
+Description=Martian Republic chain tracker (scripts/track_blockchain.py)
+After=network-online.target mysql.service marscoind.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=blockanalyzer
+Group=blockanalyzer
+WorkingDirectory=/var/www/martianrepublic.org/scripts
+# Database and node settings for the tracker only (root:blockanalyzer, 0640).
+# They take precedence over ../.env, which this user need not be able to read.
+EnvironmentFile=/etc/blockanalyzer/tracker.env
+Environment=TRACKER_LOG_FILE=/var/log/blockanalyzer/track_marscoin.log
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /var/www/martianrepublic.org/scripts/track_blockchain.py
+Restart=always
+RestartSec=10
+
+# /var/log/blockanalyzer, owned by the service user.
+LogsDirectory=blockanalyzer
+LogsDirectoryMode=0750
+
+# Hardening: read-only system, no home directories (so not /root/.marscoin:
+# the tracker talks to the node with its own RPC credentials), no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

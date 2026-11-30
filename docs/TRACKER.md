@@ -115,3 +115,19 @@ SELECT liveness_link, GROUP_CONCAT(userid) FROM citizen WHERE liveness_link LIKE
 
 - `php artisan votes:review-issuances [--proposal=ID] [--all]` lists counted votes whose ballot issuance fails today's rule (at least three inputs, each the current civic address of a different citizen). It judges by today's registry, so a citizen who has moved since shows up as "not a current civic address": read each row before acting.
 - `php artisan proposals:unmined [--all]` lists proposals the website recorded ahead of their block (`mined` NULL) whose transaction is in a block after all. Such a proposal neither opens for voting nor counts votes until `mined` is set. Processing its block by hand (above) confirms it when its author still signs with that civic address and is a citizen; otherwise review it and set `mined` to the block time shown.
+
+## Running as its own user
+
+`blockanalyzer.service` ran as root. `deploy/blockanalyzer.service` runs it as an unprivileged `blockanalyzer` user with a read-only view of the system. Nothing installs it; to switch (as root, at a quiet time):
+
+1. **The user:** `useradd --system --no-create-home --shell /usr/sbin/nologin blockanalyzer`.
+2. **Its node credentials.** The tracker can no longer read `/root/.marscoin`. Give it an RPC user of its own, limited to what it calls:
+   - Generate an `rpcauth` line with the node's `share/rpcauth/rpcauth.py blockanalyzer` and add it to the node's `marscoin.conf`, with
+     `rpcwhitelist=blockanalyzer:getblockcount,getblockhash,getblock,getblockheader,getrawtransaction`; restart the node.
+   - Create `/etc/blockanalyzer/marscoin/marscoin.conf` (owner `root:blockanalyzer`, mode `0640`; the directory `0750`) with `rpcuser=blockanalyzer`, `rpcpassword=<the password rpcauth.py printed>`, `rpcconnect=127.0.0.1` and the node's `rpcport`.
+   - Check: `sudo -u blockanalyzer marscoin-cli -datadir=/etc/blockanalyzer/marscoin getblockcount`.
+3. **Its settings:** `/etc/blockanalyzer/tracker.env` (owner `root:blockanalyzer`, mode `0640`) with `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `MARSCOIN_EXEC_PATH`, `MARSCOIN_CONF_PATH=/etc/blockanalyzer/marscoin`, and any `TRACKER_*`/`IPFS_*` settings. They take precedence over `../.env`. Better still, give it a MySQL user of its own with `SELECT, INSERT, UPDATE, DELETE` on the tracker's tables only (`feed`, `feed_log`, `tracker_state`, `chain_record_queue`, `profile`, `citizen`, `civic_wallet`, `hd_wallet`, `retired_addresses`, `civic_moves`, `civic_wallet_migrations`, `civic_move_requests`, `civic_move_votes`, `users`, `personal_access_tokens`, `population`, `proposals`, `forum_threads`, `votes`, `ballot_credits`, `publications`); `GET_LOCK` needs no grant.
+4. **Install and switch:** `cp deploy/blockanalyzer.service /etc/systemd/system/`, then `systemctl daemon-reload && systemctl restart blockanalyzer.service`.
+5. **Check:** `systemctl status blockanalyzer.service`, `journalctl -u blockanalyzer -n 50`, and `/var/log/blockanalyzer/track_marscoin.log`: it should log `Starting...`, then process or wait for blocks. If it cannot reach the node or the database, put the old unit back and restart.
+
+The old log stays in `scripts/track_marscoin.log*`.
