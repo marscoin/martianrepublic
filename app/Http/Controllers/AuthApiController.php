@@ -177,7 +177,11 @@ class AuthApiController extends Controller
             // An address the account has moved away from must not sign in, nor
             // be turned into a fresh account: its key may be in other hands.
             if (CivicMove::addressMovedAway($publicAddress)) {
-                return response()->json(['error' => 'This civic address has moved to a new wallet.'], 403);
+                // Tells the app which address the account uses now (public anyway).
+                return response()->json([
+                    'error' => 'This civic address has moved to a new wallet.',
+                    'moved_to' => CivicMove::movedTo($publicAddress),
+                ], 403);
             }
 
             $wallet = CivicWallet::where('public_addr', $publicAddress)->first();

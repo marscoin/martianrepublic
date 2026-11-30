@@ -64,6 +64,8 @@ Route::get('/grant/status', [WelcomeGrantApiController::class, 'status'])->middl
 // only once confirmed from the link mailed to the account (web routes).
 Route::post('/civic/move', [CivicMoveApiController::class, 'store'])->middleware(['auth:sanctum', 'throttle:civic-move'])->name('api_civic_move');
 Route::get('/civic/move/{ref}', [CivicMoveApiController::class, 'status'])->middleware('throttle:civic-move-status')->name('api_civic_move_status');
+// The civic address the signed-in account uses now.
+Route::get('/civic/identity', [CivicMoveApiController::class, 'identity'])->middleware(['auth:sanctum', 'throttle:civic-identity'])->name('api_civic_identity');
 
 // Claims notice for wallets emptied in the November 2026 theft (public, off by
 // default). Opened and closed with `php artisan claims:notice`.

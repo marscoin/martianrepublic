@@ -447,7 +447,7 @@ test('the app sign-in refuses an address the account moved away from', function 
         's' => $key->signMessage('https://martianrepublic.org/api/token?a='.$key->getAddress().'&t='.$t, true),
     ]);
 
-    $signIn($who['key'])->assertStatus(403)->assertExactJson(['error' => 'This civic address has moved to a new wallet.']);
+    $signIn($who['key'])->assertStatus(403)->assertExactJson(['error' => 'This civic address has moved to a new wallet.', 'moved_to' => $new->getAddress()]);
     expect(User::count())->toBe($users);
     expect(CivicWallet::where('public_addr', $who['address'])->exists())->toBeFalse();
 
@@ -458,7 +458,7 @@ test('the app sign-in refuses an address the account moved away from', function 
     // Addresses moved by the older web migration are refused as well.
     $legacy = moveKey();
     DB::table('civic_wallet_migrations')->insert(['user_id' => 77, 'old_address' => $legacy->getAddress(), 'new_address' => 'Mx', 'status' => 'confirmed']);
-    $signIn($legacy)->assertStatus(403);
+    $signIn($legacy)->assertStatus(403)->assertJson(['moved_to' => null]);
     expect(User::count())->toBe($users);
 });
 
@@ -493,4 +493,57 @@ test('moving is switched off unless enabled', function () {
     $response = requestMove($this, $who, moveBody($who, moveKey()));
     $response->assertStatus(503)->assertJson(['error' => 'Moving a civic identity is not available yet.']);
     expect(CivicMove::count())->toBe(0);
+});
+
+// ============================================================
+// What the app needs to know about where an identity lives now
+// ============================================================
+
+test('the moved-away refusal names the account\'s current civic address after several moves', function () {
+    $who = moveCitizen();
+    $first = moveKey();
+    $second = moveKey();
+    DB::table('civic_wallet_migrations')->insert(['user_id' => $who['user']->id, 'old_address' => $who['address'], 'new_address' => $first->getAddress(), 'status' => 'confirmed', 'confirmed_at' => now()->subDay()]);
+    CivicMove::create(['user_id' => $who['user']->id, 'old_address' => $first->getAddress(), 'new_address' => $second->getAddress(), 'ref' => bin2hex(random_bytes(16)), 'status' => 'confirmed', 'confirmed_at' => now()]);
+    CivicWallet::where('user_id', $who['user']->id)->update(['public_addr' => $second->getAddress()]);
+
+    expect(CivicMove::movedTo($who['address']))->toBe($second->getAddress());
+    expect(CivicMove::movedTo($first->getAddress()))->toBe($second->getAddress());
+    expect(CivicMove::movedTo($second->getAddress()))->toBeNull();
+    // A move still waiting for its email names nothing.
+    $open = moveKey();
+    CivicMove::create(['user_id' => $who['user']->id, 'old_address' => $open->getAddress(), 'new_address' => 'Mx', 'ref' => bin2hex(random_bytes(16)), 'status' => 'awaiting_email']);
+    expect(CivicMove::movedTo($open->getAddress()))->toBeNull();
+});
+
+test('the app can ask for the account\'s current civic address', function () {
+    $who = moveCitizen();
+
+    $this->actingAs($who['user'], 'sanctum')->getJson('/api/civic/identity')
+        ->assertOk()
+        ->assertExactJson(['civic_address' => $who['address']])
+        ->assertHeader('Cache-Control', 'no-store, private');
+
+    // After a confirmed move it answers with the new address.
+    $new = moveKey();
+    [, $token] = openMove($this, $who, $new);
+    $this->post("/civic/move/{$token}/confirm")->assertOk();
+    $this->actingAs($who['user']->fresh(), 'sanctum')->getJson('/api/civic/identity')
+        ->assertOk()->assertExactJson(['civic_address' => $new->getAddress()]);
+});
+
+test('the identity answer is null for an account without a civic wallet', function () {
+    $user = User::create(['fullname' => 'No Wallet', 'email' => 'nowallet@example.com', 'password' => Hash::make('x')]);
+
+    $this->actingAs($user, 'sanctum')->getJson('/api/civic/identity')->assertOk()->assertExactJson(['civic_address' => null]);
+});
+
+test('the identity endpoint needs a sign-in and is rate limited', function () {
+    $this->getJson('/api/civic/identity')->assertStatus(401);
+
+    $who = moveCitizen();
+    for ($i = 0; $i < 30; $i++) {
+        $this->actingAs($who['user'], 'sanctum')->getJson('/api/civic/identity')->assertOk();
+    }
+    $this->actingAs($who['user'], 'sanctum')->getJson('/api/civic/identity')->assertStatus(429);
 });

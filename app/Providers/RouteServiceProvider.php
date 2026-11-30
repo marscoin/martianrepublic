@@ -70,6 +70,7 @@ class RouteServiceProvider extends ServiceProvider
                 ));
         });
         RateLimiter::for('civic-move-status', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('civic-identity', fn (Request $request) => Limit::perMinute(30)->by('user:'.(optional($request->user())->id ?: $request->ip())));
         RateLimiter::for('civic-move-web', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
         RateLimiter::for('claims-notice', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
     }

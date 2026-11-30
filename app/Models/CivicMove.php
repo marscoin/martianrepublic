@@ -46,6 +46,24 @@ class CivicMove extends Model
     }
 
     /**
+     * The current civic address of the account that moved away from this
+     * address, or null when no confirmed move or migration left it.
+     */
+    public static function movedTo(string $address): ?string
+    {
+        $userId = self::where('old_address', $address)->where('status', self::CONFIRMED)
+            ->orderByDesc('confirmed_at')->orderByDesc('id')->value('user_id')
+            ?? DB::table('civic_wallet_migrations')->where('old_address', $address)->where('status', 'confirmed')
+                ->orderByDesc('confirmed_at')->orderByDesc('id')->value('user_id');
+        if ($userId === null) {
+            return null;
+        }
+        $current = CivicWallet::where('user_id', $userId)->value('public_addr');
+
+        return is_string($current) && $current !== '' && $current !== $address ? $current : null;
+    }
+
+    /**
      * Whether the account has a civic history that must not be wiped or
      * replaced from the website: on-chain civic activity, or any recorded
      * civic wallet migration or move request.
