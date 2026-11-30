@@ -410,6 +410,55 @@ class Endorsements(TrackerTestCase):
         self.assertEqual(len(self.feed('CT', userid=citizen)), 1)
         self.assertEqual(self.db.one('SELECT citizen_count FROM population WHERE block = 100')['citizen_count'], 0)
 
+    def test_endorsements_signed_with_citizens_web_wallet_keys_do_not_count(self):
+        # Review H3: two citizens' web-wallet keys (whose seeds the server
+        # held) used to make a sybil a citizen.
+        self.user(A('cit1'), citizen=True, ct_block=10, hd=[A('cit1web')])
+        self.user(A('cit2'), citizen=True, ct_block=10, hd=[A('cit2web')])
+        sybil = self.user(A('sybil'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.endorse(A('cit1web'), A('sybil'), height=200)
+            self.endorse(A('cit2web'), A('sybil'), height=201)
+        self.assertEqual(self.profile(sybil)['endorse_cnt'], 0)
+        self.assertFalse(self.profile(sybil)['citizen'])
+        self.assertEqual(self.feed('CT', userid=sybil), [])
+        self.assertIn('not the endorser\'s current civic address', ' '.join(logs.output))
+
+    def test_earlier_endorsement_rows_from_web_wallets_are_not_counted_on_a_recount(self):
+        (first, _), = self.citizens(1)
+        web_user = self.user(A('webcit'), citizen=True, ct_block=10, hd=[A('webcitweb')])
+        # Recorded from a web-wallet address before this rule existed.
+        self.db.insert('feed', address=A('webcitweb'), userid=web_user, tag='ED', message=A('applicant'),
+                       txid='e' * 64, blockid=50, mined='2026-01-01 00:00:00')
+        self.endorse(first, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+
+
+class CivicAddressOnly(TrackerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.db.conn.execute('CREATE TABLE publications (id INTEGER PRIMARY KEY AUTOINCREMENT, userid INTEGER, title TEXT, '
+                             'ipfs_hash TEXT, notarized_at TEXT, blockid INTEGER, updated_at TEXT, created_at TEXT)')
+
+    def test_a_signed_post_from_a_web_wallet_address_is_not_recorded(self):
+        self.user(A('poster'), hd=[A('posterweb')])
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record('SP_QmPost', A('posterweb'))
+        self.assertEqual(self.feed('SP'), [])
+        self.record('SP_QmPost', A('poster'))
+        self.assertEqual(len(self.feed('SP')), 1)
+
+    def test_a_logbook_entry_from_a_web_wallet_address_is_not_recorded(self):
+        owner = self.user(A('owner'), hd=[A('ownerweb')])
+        self.db.insert('publications', userid=owner, title='paper', ipfs_hash='QmPaper')
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record('LB_QmPaper', A('ownerweb'))
+        self.assertEqual(self.feed('LB'), [])
+        self.assertIsNone(self.db.one('SELECT notarized_at FROM publications')['notarized_at'])
+        self.record('LB_QmPaper', A('owner'))
+        self.assertEqual(len(self.feed('LB')), 1)
 
 class Applications(TrackerTestCase):
     def application(self, cid='QmApplication', **data):

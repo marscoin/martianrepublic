@@ -607,7 +607,11 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
 def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockdate):
     """
     Cache signed messages in the database, using the message content from IPFS.
+    Only a post sent from the account's current civic address is recorded.
     """
+    if not is_civic_address_of(cur, userid, addr):
+        logger.warning(f"Signed post {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
+        return
     ipfs_data = fetch_ipfs_data(body)
 
     # If the IPFS fetch is unsuccessful or the 'post' field is missing, log an error and skip caching
@@ -698,8 +702,9 @@ def counted_endorsers(cur, target_userid):
     The distinct users whose endorsements of target_userid count. An
     endorsement counts when the tracker recorded it from the chain, it names
     an address that acts for the target now (so not a retired one), it was
-    signed from an address that is not retired, by someone other than the
-    target, who was a citizen at the block it was mined in.
+    signed from the endorser's current civic address (not a web wallet or an
+    older address, and not a retired one), by someone other than the target,
+    who was a citizen at the block it was mined in.
     """
     targets = user_addresses(cur, target_userid)
     if not targets:
@@ -715,7 +720,7 @@ def counted_endorsers(cur, target_userid):
         endorser = row['userid']
         if endorser is None or endorser == target_userid or endorser in endorsers:
             continue
-        if is_retired_address(cur, row['address']):
+        if is_retired_address(cur, row['address']) or not is_civic_address_of(cur, endorser, row['address']):
             continue
         if not is_citizen_user(cur, endorser, row['blockid']):
             continue
@@ -723,8 +728,10 @@ def counted_endorsers(cur, target_userid):
     return endorsers
 
 
-def endorsement_target(cur, endorser_userid, endorsed_address, height):
+def endorsement_target(cur, endorser_userid, endorser_address, endorsed_address, height):
     """(target user id, None) for an endorsement that counts, or (None, reason) for one that does not."""
+    if not is_civic_address_of(cur, endorser_userid, endorser_address):
+        return None, f"it was signed by {endorser_address}, not the endorser's current civic address"
     if not is_citizen_user(cur, endorser_userid, height):
         return None, "the endorser is not a citizen"
     if is_retired_address(cur, endorsed_address):
@@ -798,7 +805,7 @@ def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockda
     # counts towards citizenship is decided from the rules, not from the row.
     insert_endorsement(cur, db, addr, userid, head, endorsed_address, embedded_link, txid, height, blockdate)
 
-    target_userid, reason = endorsement_target(cur, userid, endorsed_address, height)
+    target_userid, reason = endorsement_target(cur, userid, addr, endorsed_address, height)
     if reason:
         logger.warning(f"Endorsement {txid} by user {userid} recorded but not counted: {reason}")
         return
@@ -876,7 +883,11 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
 def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockdate):
     """
     Cache LogBook entries in the database, updating both feed and publications tables.
+    Only an entry sent from the account's current civic address is recorded.
     """
+    if not is_civic_address_of(cur, userid, addr):
+        logger.warning(f"Logbook entry {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
+        return
     embedded_link = f'https://ipfs.marscoin.org/ipfs/{body}'
 
     # Insert or update the feed table
