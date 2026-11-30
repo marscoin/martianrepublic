@@ -1957,8 +1957,11 @@ def prefetch_documents(cur, transactions):
         if not plain or not CID_PATTERN.match(plain[3:]) or len(plain) > 103:
             continue
         try:
+            signers = signers_of(transaction)
+            if len(signers) != 1:
+                continue  # dropped when processed (process_record)
             if plain.startswith('MV_'):
-                if any(could_be_move_destination(cur, signer) for signer in record_author.signer_addresses(transaction, get_tx_details)):
+                if could_be_move_destination(cur, signers[0]):
                     ipfs_document(plain[3:], move=True)
             elif plain.startswith(DOCUMENT_RECORDS):
                 author = record_author.record_author(transaction, get_tx_details, lambda address: get_user_by_address(cur, address) is not None)
@@ -2028,7 +2031,21 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
         logger.error(f"Record {plain[:3]} in {txid} (block {height}) skipped: {e.__class__.__name__}: {e}")
 
 
+def signers_of(transaction):
+    """The distinct addresses whose coins a transaction spends."""
+    return record_author.signer_addresses(transaction, get_tx_details)
+
+
 def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time=None):
+    if plain.startswith("MV_") or owner_address:
+        # A civic record is sent from one address. In a transaction several
+        # people sign, any of them could attach a record in another
+        # signer's name (votes, sent from a ballot alone, are not affected).
+        signers = signers_of(transaction)
+        if len(signers) > 1:
+            logger.warning(f"Record {plain[:3]} in {transaction['txid']} dropped: it spends coins of {len(signers)} addresses, "
+                           "and a civic record is sent from one")
+            return
     if plain.startswith("MV_"):
         # A move request is sent from the NEW address, which acts for no
         # account yet; process_move_request checks its sender itself.

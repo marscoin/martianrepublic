@@ -156,6 +156,31 @@ class NodeFailures(FailureTestCase):
         self.assertEqual(tracker.chain_retry_delay(50), tracker.CHAIN_RETRY_MAX_SECONDS)
 
 
+class SingleSender(FailureTestCase):
+    def test_a_record_in_a_transaction_two_addresses_signed_is_dropped(self):
+        # Review L3: a co-signer could attach a record credited to another participant.
+        self.user(A('poster'))
+        self.user(A('cosigner'))
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        txid, _ = self.send('SP_QmPost', A('poster'))
+        other = self.txid()
+        self.chain[other] = {'txid': other, 'vin': [], 'vout': [{'value': 5, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('cosigner')}}]}
+        self.chain[txid]['vin'].append({'txid': other, 'vout': 0})
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.process_block()
+        self.assertIn('spends coins of 2 addresses', ' '.join(logs.output))
+        self.assertEqual(self.feed('SP'), [])
+
+    def test_two_coins_of_the_same_address_are_one_sender(self):
+        poster = self.user(A('poster'))
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        txid, funding = self.send('SP_QmPost', A('poster'))
+        self.chain[funding]['vout'].append({'value': 2, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('poster')}})
+        self.chain[txid]['vin'].append({'txid': funding, 'vout': 1})
+        self.process_block()
+        self.assertEqual(len(self.feed('SP', userid=poster)), 1)
+
+
 class UnreadableDocuments(FailureTestCase):
     def test_a_record_whose_document_is_unavailable_waits_in_the_queue(self):
         poster = self.user(A('poster'))
