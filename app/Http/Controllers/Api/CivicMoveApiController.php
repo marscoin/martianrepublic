@@ -16,6 +16,11 @@ class CivicMoveApiController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if (! config('civic.move_enabled')) {
+            return response()->json(['error' => 'Moving a civic identity is not available yet.'], 503)
+                ->header('Cache-Control', 'private, no-store');
+        }
+
         [$status, $body] = $this->moves->request($request->user(), $request->all(), $request->ip(), $request->userAgent());
 
         return response()->json($body, $status)->header('Cache-Control', 'private, no-store');

@@ -33,6 +33,7 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
         (require database_path('migrations/'.$file))->up();
     }
     config(['app.url' => 'https://www.martianrepublic.org']);
+    config(['civic.move_enabled' => true]);
     Mail::fake();
 });
 
@@ -484,4 +485,12 @@ test('placeholder emails from app sign-up are not usable', function () {
     expect(CivicMoveService::usableEmail($user))->toBeNull();
     expect(CivicMoveService::usableEmail(new User(['email' => 'not-an-email'])))->toBeNull();
     expect(CivicMoveService::usableEmail(new User(['email' => 'ada@example.com'])))->toBe('ada@example.com');
+});
+
+test('moving is switched off unless enabled', function () {
+    config(['civic.move_enabled' => false]);
+    $who = moveCitizen();
+    $response = requestMove($this, $who, moveBody($who, moveKey()));
+    $response->assertStatus(503)->assertJson(['error' => 'Moving a civic identity is not available yet.']);
+    expect(CivicMove::count())->toBe(0);
 });
