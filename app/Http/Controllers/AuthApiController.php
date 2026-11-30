@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Includes\MarscoinECDSA;
 use App\Models\Citizen;
+use App\Models\CivicMove;
 use App\Models\CivicWallet;
 use App\Models\MSession;
 use App\Models\Profile;
@@ -104,6 +105,10 @@ class AuthApiController extends Controller
             $mars_session = MSession::where('sid', $sid)->first(); // Retrieve the session using Eloquent
 
             if ($mars_session && ! is_null($mars_session->s) && ! empty($mars_session->s)) {
+                if (CivicMove::addressMovedAway($mars_session->s)) {
+                    return redirect('/login')->withErrors('This civic address has moved to a new wallet.');
+                }
+
                 // Attempt to retrieve a user via the public address
                 $citizen = Citizen::where('public_address', $mars_session->s)->first();
 
@@ -169,6 +174,12 @@ class AuthApiController extends Controller
             $valid = false;
         }
         if ($valid) {
+            // An address the account has moved away from must not sign in, nor
+            // be turned into a fresh account: its key may be in other hands.
+            if (CivicMove::addressMovedAway($publicAddress)) {
+                return response()->json(['error' => 'This civic address has moved to a new wallet.'], 403);
+            }
+
             $wallet = CivicWallet::where('public_addr', $publicAddress)->first();
 
             if ($wallet) {
