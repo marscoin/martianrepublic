@@ -204,10 +204,10 @@ Route::get('/map/embed', [MapController::class, 'embed']);
 // ==================================================================================
 Route::middleware(['auth', 'twofa'])->group(function () {
     Route::get('/api/balance/{account?}', [App\Http\Controllers\Wallet\ApiController::class, 'getBalance']);
-    Route::post('/api/permapinpic', [App\Http\Controllers\Wallet\ApiController::class, 'permapinpic']);
-    Route::post('/api/permapinvideo', [App\Http\Controllers\Wallet\ApiController::class, 'permapinvideo']);
-    Route::post('/api/permapinlog', [App\Http\Controllers\Wallet\ApiController::class, 'permapinlog']);
-    Route::post('/api/permapinjson', [App\Http\Controllers\Wallet\ApiController::class, 'permapinjson']);
+    Route::post('/api/permapinpic', [App\Http\Controllers\Wallet\ApiController::class, 'permapinpic'])->middleware('throttle:web-uploads');
+    Route::post('/api/permapinvideo', [App\Http\Controllers\Wallet\ApiController::class, 'permapinvideo'])->middleware('throttle:web-uploads');
+    Route::post('/api/permapinlog', [App\Http\Controllers\Wallet\ApiController::class, 'permapinlog'])->middleware('throttle:web-uploads');
+    Route::post('/api/permapinjson', [App\Http\Controllers\Wallet\ApiController::class, 'permapinjson'])->middleware('throttle:web-uploads');
     Route::post('/api/setfeed', [App\Http\Controllers\Wallet\ApiController::class, 'setfeed']);
     Route::post('/api/getTransactions', [App\Http\Controllers\Wallet\ApiController::class, 'getTransactions']);
     Route::post('/api/setfullname', [App\Http\Controllers\Wallet\ApiController::class, 'setfullname']);

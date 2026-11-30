@@ -127,9 +127,10 @@ class AppHelper
             return ['valid' => false, 'error' => 'File MIME type ('.$detectedMime.') does not match expected type for .'.$extension.'.'];
         }
 
-        // Check for embedded PHP code in the file contents
+        // Check for embedded PHP code anywhere in the file
         $contents = file_get_contents($file->getRealPath());
-        if ($contents !== false && self::containsPhpCode($contents)) {
+        $isText = in_array($extension, ['json', 'markdown'], true);
+        if ($contents === false || self::containsPhpCode($contents, ! $isText)) {
             Log::warning('Blocked file upload containing PHP code');
 
             return ['valid' => false, 'error' => 'File contains potentially dangerous content.'];
@@ -214,8 +215,8 @@ class AppHelper
             return ['valid' => false, 'error' => 'Detected MIME type ('.$detectedMime.') does not match claimed image type ('.$lookupExt.').', 'extension' => null, 'data' => null];
         }
 
-        // Check for embedded PHP code
-        if (self::containsPhpCode($decodedData)) {
+        // Check for embedded PHP code anywhere in the image
+        if (self::containsPhpCode($decodedData, true)) {
             Log::warning('Blocked base64 image upload containing PHP code');
 
             return ['valid' => false, 'error' => 'Image contains potentially dangerous content.', 'extension' => null, 'data' => null];
@@ -297,25 +298,36 @@ class AppHelper
     }
 
     /**
-     * Check if content contains PHP code markers that could be executed
-     * if the file is somehow served through the web server.
+     * Check if content contains PHP code that could run if the file were
+     * ever served or included as PHP. The whole content is scanned.
+     *
+     * "<?php" (and the old <script language="php">) is looked for anywhere.
+     * Short "<?" tags are off on the server (short_open_tag = Off). The echo
+     * tag "<?=" is always on: in text it counts anywhere; in images and
+     * video ($binary) those three bytes turn up by chance in compressed
+     * data, so there it counts in the first 256 bytes, or where it opens a
+     * run of printable characters closed by "?>" or running to the end of
+     * the file, which is what code needs and random bytes do not make.
      *
      * @return bool True if content contains PHP code indicators.
      */
-    public static function containsPhpCode(string $content): bool
+    public static function containsPhpCode(string $content, bool $binary = false): bool
     {
-        // Only check the first 256 bytes (header area) for PHP signatures
-        // Binary image data often contains random byte sequences that match
-        // PHP patterns, causing false positives on valid camera photos
-        $header = substr($content, 0, 256);
-        $patterns = ['<?php', '<?=', '<script language="php"', '<script language=\'php\''];
-        foreach ($patterns as $pattern) {
-            if (stripos($header, $pattern) !== false) {
-                return true;
-            }
+        if (stripos($content, '<?php') !== false) {
+            return true;
+        }
+        if (preg_match('/<script\s+language\s*=\s*["\']?php/i', $content) !== 0) {
+            return true;
+        }
+        if (! str_contains($content, '<?=')) {
+            return false;
+        }
+        if (! $binary || str_contains(substr($content, 0, 256), '<?=')) {
+            return true;
         }
 
-        return false;
+        // A regex failure (backtracking limit) counts as code.
+        return preg_match('/<\?=[\x09\x0A\x0D\x20-\x7E]*?(?:\?>|\z)/', $content) !== 0;
     }
 
     /**

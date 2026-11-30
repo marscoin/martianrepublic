@@ -77,5 +77,11 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('civic-move-request', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
         RateLimiter::for('civic-move-pin', fn (Request $request) => Limit::perHour(20)->by($request->ip()));
         RateLimiter::for('civic-todo', fn (Request $request) => Limit::perMinute(30)->by('user:'.(optional($request->user())->id ?: $request->ip())));
+        // Website uploads (pictures, videos, logbook entries, JSON records):
+        // each one writes a file and pins it to IPFS.
+        RateLimiter::for('web-uploads', fn (Request $request) => [
+            Limit::perMinute(10)->by('minute:'.(optional($request->user())->id ?: $request->ip())),
+            Limit::perHour(60)->by('hour:'.(optional($request->user())->id ?: $request->ip())),
+        ]);
     }
 }

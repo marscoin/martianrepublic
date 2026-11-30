@@ -56,9 +56,14 @@ class ApiController extends Controller
         if ($safeAddress === null) {
             return response()->json(['error' => 'Invalid address format.'], 400);
         }
+        if (! $this->ownsCivicAddress($safeAddress)) {
+            Log::warning('permapinpic refused: not the user\'s civic address (user: '.$uid.')');
+
+            return response()->json(['error' => 'Uploads must use your own civic address.'], 403);
+        }
 
         // --- SECURITY: Validate the base64 image data (extension, MIME, size, PHP code) ---
-        $validation = AppHelper::validateBase64Image($dataPic);
+        $validation = AppHelper::validateBase64Image(is_string($dataPic) ? $dataPic : '');
         if (! $validation['valid']) {
             Log::warning('permapinpic upload rejected: '.$validation['error'].' (user: '.$uid.')');
 
@@ -112,6 +117,11 @@ class ApiController extends Controller
         $safeAddress = AppHelper::sanitizeMarsAddress($public_address);
         if ($safeAddress === null) {
             return response()->json(['error' => 'Invalid address format.'], 400);
+        }
+        if (! $this->ownsCivicAddress($safeAddress)) {
+            Log::warning('permapinvideo refused: not the user\'s civic address (user: '.$uid.')');
+
+            return response()->json(['error' => 'Uploads must use your own civic address.'], 403);
         }
 
         if ($request->hasFile('file')) {
@@ -170,9 +180,14 @@ class ApiController extends Controller
         if ($safeAddress === null) {
             return response()->json(['error' => 'Invalid address format.'], 400);
         }
+        if (! $this->ownsCivicAddress($safeAddress)) {
+            Log::warning('permapinlog refused: not the user\'s civic address (user: '.$uid.')');
+
+            return response()->json(['error' => 'Uploads must use your own civic address.'], 403);
+        }
 
         // --- SECURITY: Sanitize title for use in path (md5 hash is safe, but validate title exists) ---
-        if (empty($title)) {
+        if (empty($title) || ! is_string($title) || (! is_null($entry) && ! is_string($entry))) {
             return response()->json(['error' => 'Title is required.'], 400);
         }
 
@@ -299,17 +314,26 @@ class ApiController extends Controller
         $public_address = $request->input('address');
         $type = $request->input('type');
         $json = $request->input('payload');
+        $uid = Auth::user()->id;
 
         // --- SECURITY: Sanitize the public_address to prevent directory traversal ---
         $safeAddress = AppHelper::sanitizeMarsAddress($public_address);
         if ($safeAddress === null) {
             return response()->json(['error' => 'Invalid address format.'], 400);
         }
+        if (! $this->ownsCivicAddress($safeAddress)) {
+            Log::warning('permapinjson refused: not the user\'s civic address (user: '.$uid.')');
+
+            return response()->json(['error' => 'Uploads must use your own civic address.'], 403);
+        }
 
         // --- SECURITY: Sanitize the type parameter to prevent path traversal ---
-        $safeType = AppHelper::sanitizePathSegment($type);
+        $safeType = is_string($type) ? AppHelper::sanitizePathSegment($type) : null;
         if ($safeType === null) {
             return response()->json(['error' => 'Invalid type format.'], 400);
+        }
+        if (! is_string($json)) {
+            return response()->json(['error' => 'Invalid JSON payload.'], 422);
         }
 
         // --- SECURITY: Check file size (max 5MB) ---
@@ -436,6 +460,20 @@ class ApiController extends Controller
         }
 
         return response()->json(['Hash' => $txid, 'status' => 'pending'], 200);
+    }
+
+    /**
+     * Whether the address is the signed-in user's own civic address. Website
+     * uploads are stored under public/assets/citizen/<address>/ and set the
+     * user's avatar and liveness links, so they take no one else's address
+     * (as ContentApiController::ownedAddress for the app).
+     */
+    private function ownsCivicAddress(string $address): bool
+    {
+        $user = Auth::user();
+
+        return $user && $user->status !== 'inactive'
+            && CivicWallet::where('user_id', $user->id)->where('public_addr', $address)->exists();
     }
 
     /**
