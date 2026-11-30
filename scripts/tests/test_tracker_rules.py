@@ -1,0 +1,473 @@
+"""
+Rules the tracker applies to civic records: retired addresses, endorsements,
+applications and proposals the website recorded first.
+
+The tracker's own SQL runs against an in-memory SQLite database (MySQL-only
+syntax is translated), so these tests exercise the real queries.
+
+Run from the repository root:
+    python3 -m unittest discover -s scripts/tests -v
+"""
+import logging
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ.setdefault('DB_PORT', '3306')
+
+try:
+    import dotenv  # noqa: F401
+except ImportError:  # only load_dotenv is used, and only for the real database
+    sys.modules['dotenv'] = types.SimpleNamespace(load_dotenv=lambda *args, **kwargs: False)
+
+_cwd = os.getcwd()
+os.chdir(tempfile.mkdtemp())  # the tracker opens its log file in the working directory
+try:
+    import track_blockchain as tracker
+except Exception:  # dependencies of the tracker are not installed
+    tracker = None
+finally:
+    os.chdir(_cwd)
+
+if tracker is not None:
+    for handler in list(tracker.logger.handlers):
+        tracker.logger.removeHandler(handler)
+    tracker.logger.addHandler(logging.NullHandler())
+    tracker.logger.propagate = False
+
+SCHEMA = """
+CREATE TABLE feed (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT, userid INTEGER, tag TEXT, message TEXT,
+    embedded_link TEXT, txid TEXT, blockid INTEGER, mined TEXT, updated_at TEXT, created_at TEXT,
+    UNIQUE (address, tag, txid));
+CREATE TABLE profile (id INTEGER PRIMARY KEY AUTOINCREMENT, userid INTEGER UNIQUE, general_public INTEGER, citizen INTEGER,
+    has_application INTEGER DEFAULT 0, endorse_cnt INTEGER);
+CREATE TABLE citizen (id INTEGER PRIMARY KEY AUTOINCREMENT, userid INTEGER, firstname TEXT, lastname TEXT, displayname TEXT,
+    shortbio TEXT, avatar_link TEXT, liveness_link TEXT, public_address TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE civic_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT UNIQUE);
+CREATE TABLE hd_wallet (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, public_addr TEXT UNIQUE);
+CREATE TABLE retired_addresses (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT UNIQUE, user_id INTEGER, reason TEXT,
+    retired_at TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE civic_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, old_address TEXT, new_address TEXT, status TEXT);
+CREATE TABLE civic_wallet_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, old_address TEXT, new_address TEXT, status TEXT);
+CREATE TABLE population (block INTEGER, general_public_count INTEGER DEFAULT 0, citizen_count INTEGER DEFAULT 0);
+CREATE TABLE proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT, category TEXT,
+    participation INTEGER, duration INTEGER, threshold INTEGER, expiration INTEGER, txid TEXT, public_address TEXT, ipfs_hash TEXT,
+    created_at TEXT, updated_at TEXT, mined TEXT, author TEXT, discussion INTEGER, tier TEXT, status TEXT, active INTEGER,
+    screening_ends_at TEXT, voting_ends_at TEXT, timelock_ends_at TEXT, sunset_at TEXT);
+CREATE TABLE forum_threads (id INTEGER PRIMARY KEY AUTOINCREMENT, category_id INTEGER, author_id INTEGER, title TEXT,
+    proposal_id INTEGER, created_at TEXT, updated_at TEXT);
+"""
+
+
+def mysql_to_sqlite(query):
+    query = query.replace('%s', '?')
+    query = re.sub(r'\bNOW\(\)', 'CURRENT_TIMESTAMP', query)
+    query = query.replace('INSERT IGNORE', 'INSERT OR IGNORE')
+    query = query.replace('ON DUPLICATE KEY UPDATE', 'ON CONFLICT DO UPDATE SET')
+    return re.sub(r'\bVALUES\((\w+)\)', r'excluded.\1', query)
+
+
+class Database:
+    """A pymysql-like connection and DictCursor in one, over SQLite."""
+
+    def __init__(self):
+        self.conn = sqlite3.connect(':memory:')
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+        self.connection = self
+        self.rows = None
+        self.rowcount = 0
+        self.lastrowid = None
+
+    def cursor(self):
+        return self
+
+    def execute(self, query, params=()):
+        params = tuple(p.isoformat(sep=' ') if isinstance(p, datetime) else p for p in (params or ()))
+        result = self.conn.execute(mysql_to_sqlite(query), params)
+        self.rows = [dict(row) for row in result.fetchall()] if result.description else []
+        self.rowcount = result.rowcount
+        self.lastrowid = result.lastrowid
+
+    def fetchone(self):
+        return self.rows.pop(0) if self.rows else None
+
+    def fetchall(self):
+        rows, self.rows = self.rows, []
+        return rows
+
+    def commit(self):
+        self.conn.commit()
+
+    def rollback(self):
+        self.conn.rollback()
+
+    # Test helpers
+
+    def insert(self, table, **values):
+        columns = ', '.join(values)
+        self.conn.execute(f'INSERT INTO {table} ({columns}) VALUES ({", ".join("?" * len(values))})', tuple(values.values()))
+        self.conn.commit()
+
+    def all(self, query, params=()):
+        return [dict(row) for row in self.conn.execute(query, params).fetchall()]
+
+    def one(self, query, params=()):
+        rows = self.all(query, params)
+        return rows[0] if rows else None
+
+
+MINED = datetime(2026, 11, 30, 12, 0)
+
+
+def A(name):
+    """A made-up address of the length the tracker reads from endorsement messages."""
+    return ('M' + name + '_').ljust(34, 'x')
+
+
+@unittest.skipIf(tracker is None, 'tracker dependencies not installed')
+class TrackerTestCase(unittest.TestCase):
+    def setUp(self):
+        self.db = Database()
+        self.ipfs = {}
+        self.saved = (tracker.fetch_ipfs_data, tracker.get_tx_details)
+        tracker.fetch_ipfs_data = self.ipfs.get
+        self.next_user = 1
+        self.next_tx = 1
+        self.db.insert('population', block=100, general_public_count=0, citizen_count=0)
+
+    def tearDown(self):
+        tracker.fetch_ipfs_data, tracker.get_tx_details = self.saved
+        self.db.conn.close()
+
+    def user(self, civic, citizen=False, ct_block=None, hd=(), citizen_address=None):
+        userid = self.next_user
+        self.next_user += 1
+        self.db.insert('profile', userid=userid, citizen=1 if citizen else 0, general_public=1, endorse_cnt=0)
+        if civic:
+            self.db.insert('civic_wallet', user_id=userid, public_addr=civic)
+        for address in hd:
+            self.db.insert('hd_wallet', user_id=userid, public_addr=address)
+        self.db.insert('citizen', userid=userid, firstname='First', lastname=f'Last{userid}',
+                       public_address=citizen_address if citizen_address is not None else civic)
+        if ct_block is not None:
+            self.db.insert('feed', address=civic, userid=userid, tag='CT', message='Citizenship', txid=f'ct{userid}',
+                           blockid=ct_block, mined='2026-01-01 00:00:00')
+        return userid
+
+    def txid(self):
+        self.next_tx += 1
+        return f'{self.next_tx:064x}'
+
+    def record(self, data, signer, height=100):
+        """Feeds the tracker a record signed by `signer`, as process_transaction would after finding its author."""
+        txid = self.txid()
+        tracker.analyze_embedded_data(self.db, self.db, data, signer, txid, height, MINED, 'blockhash')
+        return txid
+
+    def endorse(self, endorser_address, target_address, height=100):
+        cid = f'QmEndorse{self.next_tx}'
+        self.ipfs[cid] = {'data': {'message': f'Citizen {endorser_address} herewith endorses {target_address}. May you live long and prosper!'}}
+        return self.record(f'ED_{cid}', endorser_address, height)
+
+    def profile(self, userid):
+        return self.db.one('SELECT * FROM profile WHERE userid = ?', (userid,))
+
+    def feed(self, tag, **where):
+        clauses = ' AND '.join([f'{column} = ?' for column in where] + ['tag = ?'])
+        return self.db.all(f'SELECT * FROM feed WHERE {clauses}', tuple(where.values()) + (tag,))
+
+    def citizens(self, n, start_block=10):
+        """n citizens with a CT record, the first one endorsing in the tests."""
+        made = []
+        for _ in range(n):
+            address = A(f'citizen{self.next_user}')
+            made.append((address, self.user(address, citizen=True, ct_block=start_block)))
+        return made
+
+
+class RetiredAddresses(TrackerTestCase):
+    def test_a_normal_address_acts_for_its_user(self):
+        alice = self.user(A('alice'), hd=[A('alicehd')])
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alice')), alice)
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alicehd')), alice)
+        self.assertIsNone(tracker.get_user_by_address(self.db, A('nobody')))
+
+    def test_a_listed_address_acts_for_nobody(self):
+        self.user(A('alice'))
+        self.db.insert('retired_addresses', address=A('alice'), reason='key exposed')
+        self.assertTrue(tracker.is_retired_address(self.db, A('alice')))
+        self.assertIsNone(tracker.get_user_by_address(self.db, A('alice')))
+
+    def test_the_old_address_of_a_confirmed_move_or_migration_acts_for_nobody(self):
+        alice = self.user(A('alicenew'), hd=[A('aliceold'), A('aliceolder')])
+        self.db.insert('civic_moves', user_id=alice, old_address=A('aliceold'), new_address=A('alicenew'), status='confirmed')
+        self.db.insert('civic_wallet_migrations', user_id=alice, old_address=A('aliceolder'), new_address=A('aliceold'), status='confirmed')
+        self.assertIsNone(tracker.get_user_by_address(self.db, A('aliceold')))
+        self.assertIsNone(tracker.get_user_by_address(self.db, A('aliceolder')))
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alicenew')), alice)
+
+    def test_an_unconfirmed_move_or_migration_retires_nothing(self):
+        alice = self.user(A('alice'), hd=[A('alicehd')])
+        for status in ('awaiting_email', 'cancelled', 'expired', 'manual_review'):
+            self.db.insert('civic_moves', user_id=alice, old_address=A('alice'), new_address='Mx', status=status)
+        self.db.insert('civic_wallet_migrations', user_id=alice, old_address=A('alicehd'), new_address='Mx', status='pending')
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alice')), alice)
+        self.assertEqual(tracker.get_user_by_address(self.db, A('alicehd')), alice)
+
+    def test_a_record_from_a_retired_address_is_dropped_with_a_log_line(self):
+        alice = self.user(A('alice'), hd=[A('aliceold')])
+        self.db.insert('retired_addresses', address=A('aliceold'), user_id=alice)
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello from a stolen key'}}
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record('SP_QmPost', A('aliceold'))
+        self.assertEqual(self.feed('SP'), [])
+        self.assertIn('retired address ' + A('aliceold'), ' '.join(logs.output))
+
+    def test_a_transaction_signed_only_by_a_retired_address_is_dropped(self):
+        alice = self.user(A('alice'), hd=[A('aliceold')])
+        self.db.insert('retired_addresses', address=A('aliceold'), user_id=alice)
+        funding = 'f' * 64
+        chain = {funding: {'vout': [{'value': 5, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('aliceold')}}]}}
+        tracker.get_tx_details = chain.get
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        transaction = {
+            'txid': 'a' * 64,
+            'vin': [{'txid': funding, 'vout': 0}],
+            # Change goes to the user's current civic address: an output proves nothing.
+            'vout': [{'value': 4.9, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('alice')}},
+                     {'value': 0, 'scriptPubKey': {'asm': 'OP_RETURN ' + 'SP_QmPost'.encode().hex()}}],
+        }
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            tracker.process_transaction(self.db, self.db, transaction, 100, MINED, 'blockhash')
+        self.assertEqual(self.feed('SP'), [])
+        self.assertIn('retired address ' + A('aliceold'), ' '.join(logs.output))
+
+    def test_records_from_a_current_address_still_count(self):
+        alice = self.user(A('alice'))
+        self.ipfs['QmPost'] = {'data': {'post': 'Hello'}}
+        self.record('SP_QmPost', A('alice'))
+        self.assertEqual(len(self.feed('SP', userid=alice)), 1)
+
+
+class Endorsements(TrackerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.applicant = self.user(A('applicant'), hd=[A('applicanthd')])
+
+    def test_at_least_two_endorsements_are_required(self):
+        self.assertEqual(tracker.endorsements_required(self.db), 2)
+        self.citizens(29)
+        self.assertEqual(tracker.endorsements_required(self.db), 2)
+        self.citizens(1, start_block=11)
+        self.assertEqual(tracker.endorsements_required(self.db), 3)
+
+    def test_at_most_five_endorsements_are_required(self):
+        for i in range(120):
+            self.db.insert('profile', userid=1000 + i, citizen=1)
+        self.assertEqual(tracker.endorsements_required(self.db), 5)
+
+    def test_two_citizens_make_an_applicant_a_citizen_once(self):
+        (first, _), (second, _), (third, _) = self.citizens(3)
+        population = lambda: self.db.one('SELECT citizen_count FROM population WHERE block = 100')['citizen_count']
+
+        self.endorse(first, A('applicant'))
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+
+        self.endorse(second, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['citizen'], 1)
+        self.assertEqual(len(self.feed('CT', userid=self.applicant)), 1)
+        self.assertEqual(population(), 1)
+
+        # A later endorsement is recorded, but grants nothing again.
+        self.endorse(third, A('applicant'))
+        self.assertEqual(len(self.feed('ED', message=A('applicant'))), 3)
+        self.assertEqual(len(self.feed('CT', userid=self.applicant)), 1)
+        self.assertEqual(population(), 1)
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 3)
+
+    def test_one_citizen_endorsing_many_times_counts_once(self):
+        (first, _), = self.citizens(1)
+        for _ in range(4):
+            self.endorse(first, A('applicant'))
+        self.assertEqual(len(self.feed('ED')), 4)
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+
+    def test_endorsements_of_any_of_the_applicants_addresses_are_counted_per_person(self):
+        (first, _), (second, _) = self.citizens(2)
+        self.endorse(first, A('applicant'))
+        self.endorse(first, A('applicanthd'))
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.endorse(second, A('applicanthd'))
+        self.assertEqual(self.profile(self.applicant)['citizen'], 1)
+
+    def test_endorsements_by_non_citizens_are_recorded_but_not_counted(self):
+        strangers = [A('stranger'), A('stranger1')]
+        for address in strangers:
+            self.user(address)
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            for address in strangers:
+                self.endorse(address, A('applicant'))
+        self.assertEqual(len(self.feed('ED')), 2)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+        self.assertIn('not a citizen', ' '.join(logs.output))
+
+    def test_a_profile_flag_alone_makes_an_endorser_a_citizen(self):
+        self.user(A('flagged'), citizen=True)
+        (first, _), = self.citizens(1)
+        self.endorse(A('flagged'), A('applicant'))
+        self.endorse(first, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['citizen'], 1)
+
+    def test_an_endorsement_made_before_the_endorser_became_a_citizen_does_not_count(self):
+        late = self.user(A('late'), citizen=True, ct_block=500)
+        (first, _), = self.citizens(1)
+        self.endorse(A('late'), A('applicant'), height=100)
+        self.endorse(first, A('applicant'), height=600)
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+        self.assertTrue(tracker.is_citizen_user(self.db, late))
+
+    def test_an_account_cannot_endorse_itself(self):
+        self_endorser = self.user(A('self'), citizen=True, ct_block=10, hd=[A('selfhd')])
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.endorse(A('self'), A('selfhd'))
+        self.assertEqual(self.profile(self_endorser)['endorse_cnt'], 0)
+
+    def test_endorsements_from_retired_addresses_do_not_count(self):
+        (first, first_user), (second, second_user) = self.citizens(2)
+        self.endorse(first, A('applicant'))
+        # The first endorser's key turns out to be stolen: that endorsement stops counting.
+        self.db.insert('retired_addresses', address=first, user_id=first_user)
+        self.endorse(second, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+        # And a new endorsement signed with the stolen key is not even recorded.
+        self.endorse(first, A('applicant'))
+        self.assertEqual(len(self.feed('ED', address=first)), 1)
+
+    def test_endorsements_to_retired_addresses_do_not_count(self):
+        (first, _), (second, _) = self.citizens(2)
+        self.db.insert('retired_addresses', address=A('applicanthd'), user_id=self.applicant)
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.endorse(first, A('applicanthd'))
+        self.assertIn('retired', ' '.join(logs.output))
+        self.endorse(second, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+
+    def test_endorsement_rows_the_chain_never_confirmed_do_not_count(self):
+        (first, first_user), (second, second_user) = self.citizens(2)
+        # What the website used to file on a browser's word: no block, never mined.
+        self.db.insert('feed', address=second, userid=second_user, tag='ED', message=A('applicant'), txid='deadbeef')
+        self.endorse(first, A('applicant'))
+        self.assertEqual(self.profile(self.applicant)['endorse_cnt'], 1)
+        self.assertFalse(self.profile(self.applicant)['citizen'])
+
+    def test_a_citizen_is_not_made_a_citizen_again(self):
+        citizen = self.user(A('already'), citizen=True, ct_block=10)
+        (first, _), (second, _) = self.citizens(2)
+        self.endorse(first, A('already'))
+        self.endorse(second, A('already'))
+        self.assertEqual(len(self.feed('CT', userid=citizen)), 1)
+        self.assertEqual(self.db.one('SELECT citizen_count FROM population WHERE block = 100')['citizen_count'], 0)
+
+
+class Applications(TrackerTestCase):
+    def application(self, cid='QmApplication', **data):
+        self.ipfs[cid] = {'data': dict({'firstName': 'Ada', 'lastName': 'Vance', 'displayName': 'ada', 'bio': 'Hi',
+                                        'photo': 'https://ipfs.marscoin.org/ipfs/QmPhoto', 'video': 'QmVideo'}, **data)}
+        return f'GP_{cid}'
+
+    def test_an_application_from_the_civic_address_is_accepted(self):
+        ada = self.user(A('ada'))
+        self.db.conn.execute('DELETE FROM citizen')
+        self.record(self.application(), A('ada'))
+        self.assertEqual(len(self.feed('GP', userid=ada)), 1)
+        citizen = self.db.one('SELECT * FROM citizen WHERE userid = ?', (ada,))
+        self.assertEqual(citizen['public_address'], A('ada'))
+        self.assertEqual(citizen['firstname'], 'Ada')
+        self.assertEqual(self.profile(ada)['general_public'], 1)
+
+    def test_an_application_from_another_address_of_the_account_is_skipped(self):
+        ada = self.user(A('ada'), hd=[A('adahd')])
+        self.db.conn.execute('UPDATE profile SET general_public = 0')
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(self.application(firstName='Mallory'), A('adahd'))
+        self.assertEqual(self.feed('GP'), [])
+        citizen = self.db.one('SELECT * FROM citizen WHERE userid = ?', (ada,))
+        self.assertEqual(citizen['firstname'], 'First')
+        self.assertEqual(citizen['public_address'], A('ada'))
+        self.assertEqual(self.profile(ada)['general_public'], 0)
+        self.assertIn('not the account\'s current civic address', ' '.join(logs.output))
+
+    def test_an_application_from_an_account_without_a_civic_wallet_is_skipped(self):
+        legacy = self.user(None, citizen_address=A('legacy'))
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(self.application(), A('legacy'))
+        self.assertEqual(self.feed('GP', userid=legacy), [])
+
+    def test_an_application_keeps_the_address_of_an_existing_citizen_record(self):
+        ada = self.user(A('ada'), citizen_address=A('adaregistered'))
+        self.record(self.application(), A('ada'))
+        citizen = self.db.one('SELECT * FROM citizen WHERE userid = ?', (ada,))
+        self.assertEqual(citizen['public_address'], A('adaregistered'))
+        self.assertEqual(citizen['firstname'], 'Ada')
+
+    def test_an_application_fills_in_a_missing_address(self):
+        ada = self.user(A('ada'), citizen_address='')
+        self.record(self.application(), A('ada'))
+        self.assertEqual(self.db.one('SELECT public_address FROM citizen WHERE userid = ?', (ada,))['public_address'], A('ada'))
+
+
+class Proposals(TrackerTestCase):
+    CID = 'Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw'
+    LINK = 'https://ipfs.marscoin.org/ipfs/Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw'
+
+    def setUp(self):
+        super().setUp()
+        self.ipfs[self.CID] = {'data': {'title': 'Open the greenhouse', 'description': 'A test.', 'category': 'poll'}}
+
+    def precreated(self, userid, txid):
+        self.db.insert('proposals', user_id=userid, title='Open the greenhouse', txid=txid, ipfs_hash=self.LINK,
+                       public_address='Mwhatever', status='screening', discussion=7)
+        return self.db.one('SELECT id FROM proposals')['id']
+
+    def test_the_authors_precreated_proposal_is_confirmed_with_its_feed_entry(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        proposal = self.precreated(author, 'b' * 64)
+        txid = self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT * FROM proposals WHERE id = ?', (proposal,))
+        self.assertIsNotNone(row['mined'])
+        self.assertEqual(row['txid'], txid)
+        self.assertEqual(row['public_address'], A('author'))
+        self.assertEqual(len(self.feed('PR', txid=txid, userid=author)), 1)
+        self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM proposals')['n'], 1)
+
+    def test_someone_elses_precreated_proposal_is_not_confirmed(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        other = self.user(A('other'), citizen=True, ct_block=10)
+        proposal = self.precreated(other, 'b' * 64)
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(f'PR_{self.CID}', A('author'))
+        self.assertIsNone(self.db.one('SELECT mined FROM proposals WHERE id = ?', (proposal,))['mined'])
+        self.assertEqual(self.feed('PR'), [])
+
+    def test_a_proposal_first_seen_on_chain_is_created(self):
+        author = self.user(A('author'), citizen=True, ct_block=10)
+        txid = self.record(f'PR_{self.CID}', A('author'))
+        row = self.db.one('SELECT * FROM proposals')
+        self.assertEqual((row['user_id'], row['txid'], row['status']), (author, txid, 'screening'))
+        self.assertEqual(len(self.feed('PR', txid=txid)), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

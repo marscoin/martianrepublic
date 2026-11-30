@@ -144,6 +144,7 @@ class FakeDatabase:
         self.proposal = {'id': 14, 'screening_ends_at': opens, 'voting_ends_at': closes}
         self.votes = []
         self.credits = []
+        self.retired = set()
         self.result = None
         self.commits = 0
 
@@ -162,6 +163,8 @@ class FakeDatabase:
             self.result = [self.proposal] if params[0] == CID else []
         elif q.startswith('SELECT 1 FROM votes WHERE txid'):
             self.result = [1 for v in self.votes if v['txid'] == params[0]]
+        elif q.startswith(('SELECT 1 FROM retired_addresses', 'SELECT 1 FROM civic_moves', 'SELECT 1 FROM civic_wallet_migrations')):
+            self.result = [1] if params[0] in self.retired else []
         elif q.startswith('SELECT userid FROM citizen'):
             self.result = [{'userid': params[0]}] if params[0] in CITIZENS else []
         elif q.startswith('SELECT user_id FROM'):
@@ -265,6 +268,12 @@ class TrackerCounting(unittest.TestCase):
         for index in range(4):
             self.count(self.chain.vote(join, index))
         self.assertEqual(len(self.db.votes), 3)
+
+    def test_a_retired_citizen_address_cannot_fund_a_ballot_issuance(self):
+        self.db.retired.add('Mcarol')
+        join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        self.count(self.chain.vote(join, 0))
+        self.assertEqual(self.db.votes, [])
 
     def test_processing_a_block_twice_counts_its_votes_once(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])

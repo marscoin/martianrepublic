@@ -286,9 +286,45 @@ def record_block_processed(cur, db, block, block_hash, mined):
         db.rollback()
 
 
+RETIRED_ADDRESS_QUERIES = (
+    "SELECT 1 FROM retired_addresses WHERE address = %s LIMIT 1",
+    "SELECT 1 FROM civic_moves WHERE old_address = %s AND status = 'confirmed' LIMIT 1",
+    "SELECT 1 FROM civic_wallet_migrations WHERE old_address = %s AND status = 'confirmed' LIMIT 1",
+)
+
+
+def is_retired_address(cur, address):
+    """
+    True when an address may no longer act for anyone: it is listed in
+    retired_addresses (php artisan civic:retire), or an account has moved its
+    civic identity away from it. Its key must be treated as known to others.
+
+    Database errors are not swallowed here: the main loop then reconnects and
+    processes the block again, rather than crediting a record to an address
+    that might be retired.
+    """
+    if not address:
+        return False
+    for query in RETIRED_ADDRESS_QUERIES:
+        cur.execute(query, (address,))
+        if cur.fetchone():
+            return True
+    return False
+
+
 def get_user_by_address(cur, address):
     """
+    The user an address acts for, or None. A retired address acts for nobody.
+    """
+    if is_retired_address(cur, address):
+        return None
+    return find_user_by_address(cur, address)
+
+
+def find_user_by_address(cur, address):
+    """
     Fetches the user ID associated with a given public address from multiple tables.
+    Does not check whether the address is retired; use get_user_by_address.
 
     Args:
     cur: Database cursor to execute the query.
@@ -355,6 +391,11 @@ def fetch_ipfs_data(ipfs_hash):
 def update_or_insert_applicant(cur, db, addr, application_data, userid):
     """
     Updates or inserts the applicant data into the citizen table.
+
+    addr is the account's civic address, which signed the application. An
+    application never changes the address of an existing citizen record: it
+    only fills it in when the record has none. Moving a civic identity is a
+    separate, email-confirmed step (CivicMoveService).
     """
     # Check if the user already exists in the citizen table
     try:
@@ -377,8 +418,8 @@ def update_or_insert_applicant(cur, db, addr, application_data, userid):
             logger.info("No avatar link found. Can't be. Not overwriting with empty data. Skipping.")
             return None
         if result:
-            # Update existing entry
-            cur.execute("""UPDATE citizen SET firstname = %s, lastname = %s, displayname = %s, shortbio = %s, avatar_link = %s, liveness_link = %s, public_address = %s, updated_at = NOW() WHERE userid = %s""",
+            # Update existing entry; its address is kept (filled in only when empty)
+            cur.execute("""UPDATE citizen SET firstname = %s, lastname = %s, displayname = %s, shortbio = %s, avatar_link = %s, liveness_link = %s, public_address = COALESCE(NULLIF(public_address, ''), %s), updated_at = NOW() WHERE userid = %s""",
                         (firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, userid))
         else:
             # Insert new entry
@@ -559,148 +600,153 @@ def cache_signed_messages(cur, db, addr, head, body, userid, txid, block, blockd
         db.rollback()
 
 
-def insert_citizenship(cur, db, endorsed_address, tag, embedded_link, txid, height, blockdate):
-    insert_query = """
-    INSERT INTO feed (address, userid, tag, message, embedded_link, txid, blockid, mined, updated_at, created_at) 
+FEED_UPSERT = """
+    INSERT INTO feed (address, userid, tag, message, embedded_link, txid, blockid, mined, updated_at, created_at)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
     ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
     """
-    # Find the user ID by the endorsed address
-    userid = get_user_by_address(cur, endorsed_address)
-    
-    # If the userid is not found, log an error and return
-    if userid is None:
-        logger.error(f"User ID not found for address {endorsed_address}.")
-        return
-    
-    # Default message for citizenship - you can customize this as needed
-    message = "Citizenship confirmed via blockchain endorsement."
 
-    try:
-        cur.execute(insert_query, (endorsed_address, userid, tag, message, embedded_link, txid, height, blockdate))
-        db.commit()
-        logger.info(f"Successfully logged citizenship for txid: {txid}")
-        update_population_count(cur, db, height, tag)
-    except Exception as e:
-        logger.error(f"Failed to log citizenship for txid {txid}: {e}")
-        db.rollback()
+# Endorsements needed for citizenship: 10% of citizens, at most 5, at least 2.
+MIN_ENDORSEMENTS = 2
+MAX_ENDORSEMENTS = 5
+
 
 def insert_endorsement(cur, db, addr, userid, tag, message, embedded_link, txid, height, blockdate):
-    insert_query = """
-    INSERT INTO feed (address, userid, tag, message, embedded_link, txid, blockid, mined, updated_at, created_at) 
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
-    ON DUPLICATE KEY UPDATE mined = VALUES(mined), blockid = VALUES(blockid), updated_at = NOW();
-    """
     try:
-        cur.execute(insert_query, (addr, userid, tag, message, embedded_link, txid, height, blockdate))
+        cur.execute(FEED_UPSERT, (addr, userid, tag, message, embedded_link, txid, height, blockdate))
         db.commit()
         logger.info(f"Successfully logged endorsement for txid: {txid}")
     except Exception as e:
         logger.error(f"Failed to log endorsement for txid {txid}: {e}")
         db.rollback()
 
-def update_citizenship_status(cur, db, endorsed_address):
+
+def endorsements_required(cur):
+    """max(min(floor(10% of citizens), 5), 2)."""
+    cur.execute("SELECT COUNT(*) AS total_citizens FROM profile WHERE citizen = 1")
+    result = cur.fetchone()
+    total_citizens = int(result['total_citizens']) if result and result['total_citizens'] else 0
+    return max(min(total_citizens // 10, MAX_ENDORSEMENTS), MIN_ENDORSEMENTS)
+
+
+def is_citizen_user(cur, userid, at_block=None):
     """
-    Updates the citizenship status of a user identified by their public address.
-    
-    Args:
-    cur: Database cursor to execute the query.
-    db: Database connection object for committing the transaction.
-    endorsed_address: The blockchain address of the endorsed user.
+    Whether a user is a citizen: has a citizenship (CT) record from the chain,
+    or the citizen flag on their profile. With at_block, a user whose first CT
+    record is from a later block was not a citizen yet at that block.
     """
-    try:
-        # Find the user ID by the endorsed address
-        userid = get_user_by_address(cur, endorsed_address)
-        
-        # If the userid is not found, log an error and return
-        if userid is None:
-            logger.error(f"User ID not found for address {endorsed_address}.")
-            return
-        
-        # Update the profile table for the found userid
-        update_query = """
-        UPDATE profile 
-        SET general_public = 1, citizen = 1, has_application = 0
-        WHERE userid = %s
-        """
-        cur.execute(update_query, (userid,))
-        db.commit()
-        logger.info(f"Updated citizenship status for user with ID: {userid}")
-
-    except Exception as e:
-        logger.error(f"Failed to update citizenship status for address {endorsed_address}: {e}")
-        db.rollback()
-
-def process_citizenship(cur, db, endorsed_address, userid, txid, height, blockdate, block_hash, embedded_link):
-    # Log citizenship (CT) in the feed, similar to how ED is logged but with CT tag
-    logger.info("Processing citizenship...")
-    insert_citizenship(cur, db, endorsed_address, 'CT', embedded_link, txid, height, blockdate)
-
-    # Update user's status in the profile table, setting citizenship flag
-    logger.info("Updating citizen status in cached db...")
-    update_citizenship_status(cur, db, endorsed_address)  
-
-
-def check_for_citizenship_criteria(cur, endorsed_address):
-    """
-    Evaluates if an address meets the criteria for citizenship based on the number of endorsements received.
-    A member of the public requires endorsements from 10% of existing citizens or a maximum of 5 endorsements,
-    whichever is lower, to attain citizenship status.
-
-    Args:
-    cur: Database cursor to execute the query.
-    endorsed_address: The blockchain address of the user being evaluated for citizenship.
-
-    Returns:
-    A boolean indicating whether the address meets the current criteria for citizenship.
-    """
-    logger.info(f"Checking endorsement count for: {endorsed_address}")
-    try:
-        # Fetch the total number of citizens from the profile table
-        cur.execute("SELECT COUNT(*) as total_citizens FROM profile WHERE citizen = 1")
-        result = cur.fetchone()
-        total_citizens = result['total_citizens'] if result else 0
-        
-        # Calculate 10% of existing citizens and use floor to round down
-        ten_percent_of_citizens = math.floor(total_citizens * 0.1)
-
-        # Ensure at least 1 endorsement is required if the calculation results in a number between 1 and 2
-        max_endorsements_required = max(min(ten_percent_of_citizens, 5), 1)
-        
-        # Fetch the number of endorsements received by the address
-        cur.execute("SELECT COUNT(*) as endorsement_count FROM feed WHERE message = %s AND tag = 'ED'", (endorsed_address,))
-        result = cur.fetchone()
-        count = result['endorsement_count'] if result else 0
-        
-        logger.info(f"Public ED Count: {count}")
-        
-        # Update the endorsement count for the user
-        userid = get_user_by_address(cur, endorsed_address)
-        cur.execute("UPDATE profile SET endorse_cnt = %s WHERE userid = %s", (count, userid))
-        cur.connection.commit()
-        
-        logger.info(f"Updated endorsement count for {endorsed_address}")
-        
-        # Check if the number of endorsements meets or exceeds the requirement
-        return count >= max_endorsements_required
-    except Exception as e:
-        logger.error(f"Error checking endorsement count for {endorsed_address}: {e.__class__.__name__}, {e.args}")
+    if userid is None:
         return False
+    cur.execute("SELECT MIN(blockid) AS first_block, COUNT(*) AS n FROM feed WHERE tag = 'CT' AND userid = %s AND mined IS NOT NULL", (userid,))
+    row = cur.fetchone()
+    if row and row['n']:
+        return at_block is None or row['first_block'] is None or row['first_block'] <= at_block
+    cur.execute("SELECT citizen FROM profile WHERE userid = %s", (userid,))
+    row = cur.fetchone()
+    return bool(row and row['citizen'] == 1)
 
+
+def user_addresses(cur, userid):
+    """The addresses that act for a user now: known to the registry, resolving to that user, not retired."""
+    addresses = []
+    for query in (
+        "SELECT public_addr AS address FROM civic_wallet WHERE user_id = %s",
+        "SELECT public_address AS address FROM citizen WHERE userid = %s",
+        "SELECT public_addr AS address FROM hd_wallet WHERE user_id = %s",
+    ):
+        cur.execute(query, (userid,))
+        for row in cur.fetchall():
+            if row['address'] and row['address'] not in addresses:
+                addresses.append(row['address'])
+    return [address for address in addresses if get_user_by_address(cur, address) == userid]
+
+
+def counted_endorsers(cur, target_userid):
+    """
+    The distinct users whose endorsements of target_userid count. An
+    endorsement counts when the tracker recorded it from the chain, it names
+    an address that acts for the target now (so not a retired one), it was
+    signed from an address that is not retired, by someone other than the
+    target, who was a citizen at the block it was mined in.
+    """
+    targets = user_addresses(cur, target_userid)
+    if not targets:
+        return set()
+    placeholders = ', '.join(['%s'] * len(targets))
+    cur.execute(
+        "SELECT userid, address, blockid FROM feed WHERE tag = 'ED' AND mined IS NOT NULL AND blockid IS NOT NULL "
+        f"AND message IN ({placeholders}) ORDER BY blockid, id",
+        tuple(targets),
+    )
+    endorsers = set()
+    for row in list(cur.fetchall()):
+        endorser = row['userid']
+        if endorser is None or endorser == target_userid or endorser in endorsers:
+            continue
+        if is_retired_address(cur, row['address']):
+            continue
+        if not is_citizen_user(cur, endorser, row['blockid']):
+            continue
+        endorsers.add(endorser)
+    return endorsers
+
+
+def endorsement_target(cur, endorser_userid, endorsed_address, height):
+    """(target user id, None) for an endorsement that counts, or (None, reason) for one that does not."""
+    if not is_citizen_user(cur, endorser_userid, height):
+        return None, "the endorser is not a citizen"
+    if is_retired_address(cur, endorsed_address):
+        return None, f"the endorsed address {endorsed_address} is retired"
+    target_userid = get_user_by_address(cur, endorsed_address)
+    if target_userid is None:
+        return None, f"no account uses the endorsed address {endorsed_address}"
+    if target_userid == endorser_userid:
+        return None, "an account cannot endorse itself"
+    return target_userid, None
+
+
+def grant_citizenship(cur, db, userid, endorsed_address, txid, height, blockdate, embedded_link):
+    """Records citizenship (CT) for a user, sets their profile, and counts them in the population."""
+    try:
+        cur.execute(FEED_UPSERT, (endorsed_address, userid, 'CT', "Citizenship confirmed via blockchain endorsement.", embedded_link, txid, height, blockdate))
+        cur.execute("UPDATE profile SET general_public = 1, citizen = 1, has_application = 0 WHERE userid = %s", (userid,))
+        db.commit()
+        logger.info(f"Citizenship granted to user {userid} by txid: {txid}")
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to grant citizenship to user {userid} for txid {txid}: {e}")
+        return
+    update_population_count(cur, db, height, 'CT')
+
+
+def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link):
+    """
+    Recounts the target's endorsements and grants citizenship once, when the
+    count first reaches the threshold. A citizen is never granted it again.
+    """
+    endorsers = counted_endorsers(cur, target_userid)
+    required = endorsements_required(cur)
+    cur.execute("UPDATE profile SET endorse_cnt = %s WHERE userid = %s", (len(endorsers), target_userid))
+    db.commit()
+    logger.info(f"User {target_userid} has {len(endorsers)} counted endorsement(s), {required} required")
+    if is_citizen_user(cur, target_userid):
+        logger.info(f"User {target_userid} is already a citizen; citizenship is not granted again")
+        return
+    if len(endorsers) >= required:
+        grant_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link)
 
 
 def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockdate, block_hash):
     embedded_link = f"https://ipfs.marscoin.org/ipfs/{body}"
     ipfs_data = fetch_ipfs_data(body)
 
-      
     # Check if IPFS data was successfully fetched
     if not ipfs_data or 'data' not in ipfs_data or 'message' not in ipfs_data['data']:
         logger.error(f"IPFS data not accessible for hash: {body}. Skipping potential endorsement as it might be missing or incomplete.")
         return
-     
+
     message = ipfs_data.get('data', {}).get('message', 'Endorsement')
-    
+
     # Assuming the address format is consistent and can be identified by a regular expression
     # This regex matches the Marscoin address format
     address_pattern = r'M\w{33}'
@@ -711,19 +757,21 @@ def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockda
         if address != addr:  # Find the address in the message that's not the endorser's
             endorsed_address = address
             break
-    
+
     if not endorsed_address:
         logger.error("Could not extract endorsed address from message.")
         return
 
-    # Insert ED into feed, now with the extracted endorsed address as part of the message
+    # Every endorsement on the chain is recorded, for the history. Whether it
+    # counts towards citizenship is decided from the rules, not from the row.
     insert_endorsement(cur, db, addr, userid, head, endorsed_address, embedded_link, txid, height, blockdate)
 
-    # Check if the endorsed user meets criteria for citizenship (e.g., enough endorsements)
-    if check_for_citizenship_criteria(cur, endorsed_address):
-        # If criteria met, process citizenship
-        process_citizenship(cur, db, endorsed_address, userid, txid, height, blockdate, block_hash, embedded_link)
+    target_userid, reason = endorsement_target(cur, userid, endorsed_address, height)
+    if reason:
+        logger.warning(f"Endorsement {txid} by user {userid} recorded but not counted: {reason}")
+        return
 
+    evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link)
 
 
 def update_population_count(cur, db, block, tag):
@@ -750,10 +798,23 @@ def update_population_count(cur, db, block, tag):
 
 
 
+def is_civic_address_of(cur, userid, address):
+    """True when the address is the user's current civic address."""
+    cur.execute("SELECT 1 FROM civic_wallet WHERE user_id = %s AND public_addr = %s LIMIT 1", (userid, address))
+    return cur.fetchone() is not None
+
+
 def cache_general_applications(cur, db, addr, head, body, userid, txid, height, blockdate):
     """
     Cache general public applications
+
+    An application counts only when signed by the account's current civic
+    address. One signed by any other address of the account (an old web
+    wallet, say, whose key may be known to others) is skipped entirely.
     """
+    if not is_civic_address_of(cur, userid, addr):
+        logger.warning(f"Application {txid} of user {userid} skipped: signed by {addr}, which is not the account's current civic address")
+        return
     embedded_link = "https://ipfs.marscoin.org/ipfs/" + body
     message = "General Application"
     insert_query = """
@@ -865,10 +926,19 @@ def cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, block
         # The website records a proposal as soon as it is published. When this
         # tracker later sees the same transaction mined, it confirms that row
         # instead of creating a second proposal (and a second forum thread).
-        cur.execute("SELECT id FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
+        # Only the author's own record is confirmed, and the chain decides its
+        # transaction, address and the feed entry.
+        cur.execute("SELECT id, user_id, ipfs_hash FROM proposals WHERE txid = %s OR ipfs_hash = %s LIMIT 1", (txid, embedded_link))
         existing = cur.fetchone()
         if existing:
-            cur.execute("UPDATE proposals SET mined = COALESCE(mined, %s) WHERE id = %s", (blockdate, existing['id']))
+            if existing['user_id'] != userid or str(existing['ipfs_hash'] or '').rstrip('/').split('/')[-1] != body:
+                logger.warning(f"Proposal {existing['id']} not confirmed by {txid}: it was recorded for user {existing['user_id']} "
+                               f"and {existing['ipfs_hash']}, but the transaction is signed by user {userid} for {embedded_link}")
+                return
+            cur.execute("UPDATE proposals SET mined = %s, txid = %s, public_address = %s WHERE id = %s AND mined IS NULL",
+                        (blockdate, txid, addr, existing['id']))
+            if cur.rowcount:
+                cur.execute(FEED_UPSERT, (addr, userid, head, proposal_data.get('title', 'Voting Proposal'), embedded_link, txid, height, blockdate))
             db.commit()
             logger.info(f"Proposal {existing['id']} confirmed on chain by txid: {txid}")
             return
@@ -1065,7 +1135,10 @@ def process_civic_migration(cur, db, sender_addr, new_addr, userid, txid, height
 
 
 def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_hash):
-    userid = get_user_by_address(cur, addr)
+    if is_retired_address(cur, addr):
+        logger.warning(f"Record {str(data)[:3]} in {txid} dropped: signed by retired address {addr}")
+        return
+    userid = find_user_by_address(cur, addr)
     if userid is None:
         logger.error("User ID not found for address: %s", addr)
         return
@@ -1195,10 +1268,20 @@ def process_transaction(cur, db, transaction, height, mined, block_hash):
     if plain and owner_address:
         # A record belongs to the address that signed the transaction, not to
         # an address that merely receives coins from it.
-        author = record_author.record_author(
-            transaction, get_tx_details, lambda address: get_user_by_address(cur, address) is not None)
+        retired = []
+
+        def acts_for_someone(address):
+            if is_retired_address(cur, address):
+                retired.append(address)
+                return False
+            return find_user_by_address(cur, address) is not None
+
+        author = record_author.record_author(transaction, get_tx_details, acts_for_someone)
         if author is None:
-            logger.info(f"Record in {transaction['txid'][:8]} has no registered signer. Ignoring.")
+            if retired:
+                logger.warning(f"Record in {transaction['txid']} dropped: signed by retired address {', '.join(retired)}")
+            else:
+                logger.info(f"Record in {transaction['txid'][:8]} has no registered signer. Ignoring.")
             return
         if author != owner_address:
             logger.info(f"Record in {transaction['txid'][:8]} credited to its signer {author}, not to {owner_address}")
