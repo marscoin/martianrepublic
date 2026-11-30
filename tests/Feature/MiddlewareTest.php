@@ -88,9 +88,9 @@ test('Sentry snippet is not injected when DSN is empty', function () {
 // Additional security header checks
 // ============================================================
 
-test('response includes X-XSS-Protection header', function () {
+test('the legacy XSS auditor is switched off', function () {
     $response = $this->get('/');
-    $response->assertHeader('X-XSS-Protection', '1; mode=block');
+    $response->assertHeader('X-XSS-Protection', '0');
 });
 
 test('response includes Referrer-Policy header', function () {
