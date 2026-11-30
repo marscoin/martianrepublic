@@ -8,7 +8,6 @@ use App\Includes\GovernanceTiers;
 use App\Includes\LegislationRepo;
 use App\Models\Citizen;
 use App\Models\CivicWallet;
-use App\Models\Feed;
 use App\Models\HDWallet;
 use App\Models\Post;
 use App\Models\Profile;
