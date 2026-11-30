@@ -70,6 +70,7 @@ Route::get('/civic/identity', [CivicMoveApiController::class, 'identity'])->midd
 
 // Citizen-approved identity moves: chain records (MV_, MA_, MX_) read back
 // for the app, and the citizen's to-do list. Read only.
+Route::post('/civic/move/pin', [CivicMoveRequestApiController::class, 'pin'])->middleware('throttle:civic-move-pin')->name('api_civic_move_pin');
 Route::get('/civic/move-requests', [CivicMoveRequestApiController::class, 'index'])->middleware(['auth:sanctum', 'throttle:civic-move-requests'])->name('api_civic_move_requests');
 Route::get('/civic/move-requests/{txid}', [CivicMoveRequestApiController::class, 'show'])->where('txid', '[0-9a-f]{64}')->middleware('throttle:civic-move-request')->name('api_civic_move_request');
 Route::get('/civic/todo', [CivicMoveRequestApiController::class, 'todo'])->middleware(['auth:sanctum', 'throttle:civic-todo'])->name('api_civic_todo');
