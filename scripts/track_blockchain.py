@@ -430,10 +430,11 @@ IPFS_CONNECT_TIMEOUT = env_number('IPFS_CONNECT_TIMEOUT', 5, float)
 IPFS_READ_TIMEOUT = env_number('IPFS_READ_TIMEOUT', 10, float)
 IPFS_FETCH_SECONDS = env_number('IPFS_FETCH_SECONDS', 15, float)
 IPFS_MAX_BYTES = env_number('IPFS_MAX_BYTES', 64 * 1024)
-IPFS_FETCHES_PER_BLOCK = env_number('IPFS_FETCHES_PER_BLOCK', 20)
+IPFS_FETCHES_PER_BLOCK = env_number('IPFS_FETCHES_PER_BLOCK', 50)
 IPFS_SECONDS_PER_BLOCK = env_number('IPFS_SECONDS_PER_BLOCK', 60, float)
 IPFS_MOVE_FETCHES_PER_BLOCK = env_number('IPFS_MOVE_FETCHES_PER_BLOCK', 3)
 IPFS_FETCHES_PER_SENDER = env_number('IPFS_FETCHES_PER_SENDER', 5)
+IPFS_SECONDS_PER_SENDER = env_number('IPFS_SECONDS_PER_SENDER', 10, float)
 IPFS_QUEUE_FETCHES = env_number('IPFS_QUEUE_FETCHES', 10)
 IPFS_QUEUE_SECONDS = env_number('IPFS_QUEUE_SECONDS', 30, float)
 IPFS_FAILED_SECONDS = env_number('IPFS_FAILED_SECONDS', 900, float)
@@ -458,26 +459,30 @@ class FetchBudget:
     spend on IPFS: in all, on move requests, and for any one sender.
     """
 
-    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None):
+    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None, sender_seconds=None):
         self.fetches = fetches
         self.move_fetches = fetches if move_fetches is None else move_fetches
         self.sender_fetches = fetches if sender_fetches is None else sender_fetches
+        self.sender_seconds = seconds if sender_seconds is None else sender_seconds
         self.seconds = seconds
-        self.by_sender = {}
+        self.by_sender = {}  # sender -> [fetches, seconds]
 
     def spend(self, move=False, sender=None):
         if self.fetches <= 0 or self.seconds <= 0 or (move and self.move_fetches <= 0):
             raise IpfsDeferred("the IPFS budget of this block is spent")
-        if sender is not None and self.by_sender.get(sender, 0) >= self.sender_fetches:
+        used = self.by_sender.setdefault(sender, [0, 0.0]) if sender is not None else None
+        if used is not None and (used[0] >= self.sender_fetches or used[1] >= self.sender_seconds):
             raise SenderShareSpent(f"{sender} has used its share of this block's IPFS budget")
         self.fetches -= 1
         if move:
             self.move_fetches -= 1
-        if sender is not None:
-            self.by_sender[sender] = self.by_sender.get(sender, 0) + 1
+        if used is not None:
+            used[0] += 1
 
-    def took(self, seconds):
+    def took(self, seconds, sender=None):
         self.seconds -= seconds
+        if sender is not None and sender in self.by_sender:
+            self.by_sender[sender][1] += seconds
 
 
 _fetch_budget = None  # the budget in force; None outside block and queue processing
@@ -488,8 +493,8 @@ _block_documents = None  # documents read for the block being processed (prefetc
 class fetch_budget:
     """with fetch_budget(...): IPFS reads inside are limited to that budget."""
 
-    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None):
-        self.budget = FetchBudget(fetches, seconds, move_fetches, sender_fetches)
+    def __init__(self, fetches, seconds, move_fetches=None, sender_fetches=None, sender_seconds=None):
+        self.budget = FetchBudget(fetches, seconds, move_fetches, sender_fetches, sender_seconds)
 
     def __enter__(self):
         global _fetch_budget
@@ -592,7 +597,7 @@ def ipfs_document(cid, move=False, sender=None):
         raise
     finally:
         if _fetch_budget is not None:
-            _fetch_budget.took(time.monotonic() - started)
+            _fetch_budget.took(time.monotonic() - started, sender)
     if document is None:
         remember_failed_cid(cid, invalid=True)
     elif _block_documents is not None:
@@ -1019,6 +1024,11 @@ def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height,
 
 
 def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockdate, block_hash):
+    # Only an endorsement from the endorser's current civic address can count
+    # (endorsement_target); one from any other address is not read at all.
+    if not is_civic_address_of(cur, userid, addr):
+        logger.warning(f"Endorsement {txid} by user {userid} not recorded: it was signed by {addr}, not the endorser's current civic address")
+        return
     embedded_link = f"https://ipfs.marscoin.org/ipfs/{body}"
     ipfs_data = ipfs_document(body, sender=addr)
 
@@ -1963,7 +1973,8 @@ def process_block_transactions(db, cur, block_hash, height, mined, median_time=N
     transactions = [get_tx_details(tx) for tx in get_txs(block_hash)]
     _block_documents = {}
     try:
-        with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK, IPFS_FETCHES_PER_SENDER):
+        with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK,
+                          IPFS_FETCHES_PER_SENDER, IPFS_SECONDS_PER_SENDER):
             prefetch_documents(cur, transactions)
             for transaction in transactions:
                 process_transaction(cur, db, transaction, height, mined, block_hash, median_time=median_time)
@@ -2062,7 +2073,8 @@ def process_transaction(cur, db, transaction, height, mined, block_hash, queued=
         if queued:
             raise
         reason = 'deferred' if isinstance(e, IpfsDeferred) else 'unavailable'
-        enqueue_record(cur, db, txid, height, block_hash, plain, reason, str(e))
+        signers = signers_of(transaction)
+        enqueue_record(cur, db, txid, height, block_hash, plain, reason, str(e), signers[0] if len(signers) == 1 else None)
     except Exception as e:
         if is_block_error(e):
             raise
@@ -2132,11 +2144,11 @@ def utc_now():
     return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
-def enqueue_record(cur, db, txid, height, block_hash, record, reason, error):
+def enqueue_record(cur, db, txid, height, block_hash, record, reason, error, sender=None):
     cur.execute(
-        "INSERT IGNORE INTO chain_record_queue (txid, height, block_hash, record, reason, attempts, next_attempt_at, last_error, status, created_at, updated_at) "
-        "VALUES (%s, %s, %s, %s, %s, 0, %s, %s, 'pending', NOW(), NOW())",
-        (txid, height, block_hash, record[:100], reason, utc_now(), error[:255]),
+        "INSERT IGNORE INTO chain_record_queue (txid, height, block_hash, record, sender, reason, attempts, next_attempt_at, last_error, status, created_at, updated_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, 'pending', NOW(), NOW())",
+        (txid, height, block_hash, record[:100], sender, reason, utc_now(), error[:255]),
     )
     logger.warning(f"Record {record[:3]} in {txid} (block {height}) queued: {error}")
 
@@ -2187,17 +2199,60 @@ def process_queued_record(cur, db, row):
     logger.info(f"Queued record {row['record'][:3]} in {row['txid']} processed")
 
 
+QUEUE_SENDERS_PER_RUN = 100
+QUEUE_COLUMNS = "id, txid, height, block_hash, record, sender, attempts"
+
+
+def due_queued_records(cur):
+    """
+    Queued records due now: the oldest few (IPFS_FETCHES_PER_SENDER) of each
+    sender, for the senders with the oldest records, so that one sender's
+    backlog cannot fill a run. Records of accounts are chosen apart from
+    move requests, whose senders are new addresses anyone can make.
+    """
+    now = utc_now()
+    rows = []
+    for kind in ("<>", "="):
+        cur.execute(
+            "SELECT sender, MIN(height) AS oldest FROM chain_record_queue WHERE status = 'pending' AND next_attempt_at <= %s "
+            f"AND SUBSTR(record, 1, 3) {kind} 'MV_' GROUP BY sender ORDER BY oldest LIMIT %s",
+            (now, QUEUE_SENDERS_PER_RUN),
+        )
+        for group in list(cur.fetchall()):
+            sender_is = "sender IS NULL" if group['sender'] is None else "sender = %s"
+            cur.execute(
+                f"SELECT {QUEUE_COLUMNS} FROM chain_record_queue WHERE status = 'pending' AND next_attempt_at <= %s "
+                f"AND SUBSTR(record, 1, 3) {kind} 'MV_' AND {sender_is} ORDER BY height, id LIMIT %s",
+                (now, IPFS_FETCHES_PER_SENDER) if group['sender'] is None else (now, group['sender'], IPFS_FETCHES_PER_SENDER),
+            )
+            rows.extend(cur.fetchall())
+    return rows
+
+
+def fair_order(rows):
+    """
+    The queued rows taken in turn from each sender (in their order), so that
+    one sender's many records cannot keep everyone else's waiting. Move
+    requests, which come last, stay last.
+    """
+    ordered = []
+    for group in ([row for row in rows if not row['record'].startswith('MV_')], [row for row in rows if row['record'].startswith('MV_')]):
+        by_sender = {}
+        for row in group:
+            by_sender.setdefault(row.get('sender') or row['txid'], []).append(row)
+        queues = list(by_sender.values())
+        while queues:
+            ordered.extend(queue.pop(0) for queue in queues)
+            queues = [queue for queue in queues if queue]
+    return ordered
+
+
 def drain_record_queue(cur, db, fetches=None, seconds=None):
     """Processes deferred records whose time has come, within a budget."""
     fetches = IPFS_QUEUE_FETCHES if fetches is None else fetches
     seconds = IPFS_QUEUE_SECONDS if seconds is None else seconds
-    cur.execute(
-        "SELECT id, txid, height, block_hash, record, attempts FROM chain_record_queue "
-        "WHERE status = 'pending' AND next_attempt_at <= %s ORDER BY (SUBSTR(record, 1, 3) = 'MV_'), height, id LIMIT %s",
-        (utc_now(), max(fetches, 1) * 2),
-    )
-    rows = cur.fetchall()
-    with fetch_budget(fetches, seconds, fetches, IPFS_FETCHES_PER_SENDER):
+    rows = fair_order(due_queued_records(cur))
+    with fetch_budget(fetches, seconds, fetches, IPFS_FETCHES_PER_SENDER, IPFS_SECONDS_PER_SENDER):
         for row in rows:
             try:
                 process_queued_record(cur, db, row)

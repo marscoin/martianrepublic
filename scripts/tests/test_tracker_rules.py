@@ -79,7 +79,7 @@ CREATE TABLE feed_log (id INTEGER PRIMARY KEY AUTOINCREMENT, block INTEGER, hash
 CREATE TABLE tracker_state (id INTEGER PRIMARY KEY, height INTEGER, block_hash TEXT, block_time TEXT, median_time TEXT,
     settled_height INTEGER, settled_median_time TEXT, updated_at TEXT);
 CREATE TABLE chain_record_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, txid TEXT UNIQUE, height INTEGER, block_hash TEXT,
-    record TEXT, reason TEXT, attempts INTEGER DEFAULT 0, next_attempt_at TEXT, last_error TEXT, status TEXT DEFAULT 'pending',
+    record TEXT, sender TEXT, reason TEXT, attempts INTEGER DEFAULT 0, next_attempt_at TEXT, last_error TEXT, status TEXT DEFAULT 'pending',
     created_at TEXT, updated_at TEXT);
 """
 

@@ -233,6 +233,59 @@ class BlockBudget(TrackerTestCase):
         finally:
             tracker.IPFS_FETCHES_PER_SENDER = saved
 
+    def test_the_queue_takes_senders_in_turn(self):
+        # One sender's backlog must not keep another's record waiting.
+        tracker.IPFS_FETCHES_PER_BLOCK = 0  # everything waits in the queue
+        self.user(A('spammer'))
+        poster = self.user(A('poster'))
+        for n in range(1, 9):
+            self.ipfs[f'QmJunk{n}'] = {'data': {'post': f'junk {n}'}}
+            self.send(f'SP_QmJunk{n}', A('spammer'))
+        self.ipfs['QmPost'] = {'data': {'post': 'post'}}
+        self.send('SP_QmPost', A('poster'))
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            tracker.process_block_transactions(self.db, self.db, 'blockhash', 100, MINED)
+        self.assertEqual({row['sender'] for row in self.db.all('SELECT sender FROM chain_record_queue')}, {A('spammer'), A('poster')})
+        tracker.drain_record_queue(self.db, self.db, fetches=2)
+        self.assertEqual(len(self.feed('SP', userid=poster)), 1)
+
+    def test_move_requests_cannot_crowd_accounts_records_out_of_a_run(self):
+        saved = tracker.QUEUE_SENDERS_PER_RUN
+        tracker.QUEUE_SENDERS_PER_RUN = 2
+        try:
+            poster = self.user(A('poster'))
+            for n in range(1, 4):
+                self.db.insert('chain_record_queue', txid='e' * 63 + str(n), height=50, block_hash='blockhash', record=f'MV_{CID[:-1]}{n}',
+                               sender=A(f'stranger{n}'), reason='deferred', attempts=0, next_attempt_at='2000-01-01 00:00:00', status='pending')
+            self.ipfs['QmPost'] = {'data': {'post': 'post'}}
+            tracker.IPFS_FETCHES_PER_BLOCK = 0
+            with self.assertLogs(tracker.logger, 'WARNING'):
+                self.send('SP_QmPost', A('poster'))
+                tracker.process_block_transactions(self.db, self.db, 'blockhash', 100, MINED)
+            rows = tracker.due_queued_records(self.db)
+            self.assertIn('SP_QmPost', [row['record'] for row in rows])
+            self.assertEqual([row['record'][:3] for row in tracker.fair_order(rows)][0], 'SP_')
+        finally:
+            tracker.QUEUE_SENDERS_PER_RUN = saved
+
+    def test_each_sender_has_a_share_of_the_seconds_too(self):
+        budget = tracker.FetchBudget(50, 60, 3, sender_fetches=5, sender_seconds=10)
+        budget.spend(sender='Mslow')
+        budget.took(10.5, 'Mslow')
+        with self.assertRaises(tracker.SenderShareSpent):
+            budget.spend(sender='Mslow')
+        budget.spend(sender='Mother')
+
+    def test_an_endorsement_from_a_web_wallet_address_is_not_read(self):
+        self.user(A('cit'), citizen=True, ct_block=10, hd=[A('citweb')])
+        self.user(A('applicant'))
+        self.send(f'ED_{CID}', A('citweb'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            tracker.process_block_transactions(self.db, self.db, 'blockhash', 100, MINED)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(self.feed('ED'), [])
+        self.assertIn("not the endorser's current civic address", ' '.join(logs.output))
+
     def test_move_requests_have_a_smaller_share_and_wait_behind_accounts_records(self):
         self.user(A('poster'))
         # Addresses no account knows, as a move request's sender is.

@@ -26,6 +26,7 @@ return new class extends Migration
             $table->integer('height');
             $table->char('block_hash', 64);
             $table->string('record', 100);
+            $table->string('sender', 64)->nullable();
             $table->string('reason', 20);
             $table->integer('attempts')->default(0);
             $table->dateTime('next_attempt_at');
@@ -34,6 +35,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['status', 'next_attempt_at'], 'chain_record_queue_due');
+            $table->index(['sender', 'status'], 'chain_record_queue_sender');
         });
     }
 

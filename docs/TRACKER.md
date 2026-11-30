@@ -33,9 +33,9 @@ All are optional; the defaults are shown.
 | `IPFS_CONNECT_TIMEOUT` / `IPFS_READ_TIMEOUT` | 5 / 10 s | Timeouts for one IPFS read. |
 | `IPFS_FETCH_SECONDS` | 15 s | Overall limit for one IPFS read. |
 | `IPFS_MAX_BYTES` | 65536 | Largest record document read; a larger one is invalid. |
-| `IPFS_FETCHES_PER_BLOCK` / `IPFS_SECONDS_PER_BLOCK` | 20 / 60 s | IPFS budget of one block. Records over it wait in `chain_record_queue`. |
+| `IPFS_FETCHES_PER_BLOCK` / `IPFS_SECONDS_PER_BLOCK` | 50 / 60 s | IPFS budget of one block. Records over it wait in `chain_record_queue`. |
 | `IPFS_MOVE_FETCHES_PER_BLOCK` | 3 | Share of that budget for move requests (`MV_`), which anyone can send. |
-| `IPFS_FETCHES_PER_SENDER` | 5 | Share of a block's (or a queue run's) budget for any one sending address. |
+| `IPFS_FETCHES_PER_SENDER` / `IPFS_SECONDS_PER_SENDER` | 5 / 10 s | Share of a block's (or a queue run's) budget for any one sending address. |
 | `IPFS_QUEUE_FETCHES` / `IPFS_QUEUE_SECONDS` | 10 / 30 s | Budget for reading queued records, after each block and while waiting for one. |
 | `IPFS_FAILED_SECONDS` | 900 | A CID that could not be read is not asked for again for this long. An invalid one is never asked for again (until a restart). |
 | `IPFS_RETRY_SECONDS` / `IPFS_RETRY_ATTEMPTS` | 300 / 20 | First delay before a queued record is tried again (it doubles, up to 6 hours), and how many attempts before it is marked `failed` (about four days). |
@@ -50,7 +50,7 @@ Median times only rise along a chain, so every vote whose block's median time is
 ## When something cannot be read
 
 - **The node fails** (an RPC error, a transaction or input that cannot be looked up): the whole block is abandoned and read again after a pause (5 seconds, doubling up to 5 minutes). Nothing of it is recorded in `feed_log`. The log shows `The node failed (...)`. The tracker needs `txindex=1` on the node.
-- **An IPFS document cannot be read now** (timeout, gateway error) or the block's IPFS budget is spent: the record waits in `chain_record_queue` with status `pending` and is tried again later, records of accounts before move requests. It is processed as it would have been at its block, but against the registry as it is when it is read. After `IPFS_RETRY_ATTEMPTS` it is marked `failed` (logged at ERROR). To try a failed record again: `UPDATE chain_record_queue SET status = 'pending', attempts = 0, next_attempt_at = UTC_TIMESTAMP() WHERE txid = '<txid>';`
+- **An IPFS document cannot be read now** (timeout, gateway error) or the block's IPFS budget is spent: the record waits in `chain_record_queue` with status `pending` and is tried again later. Each run takes a few records of each sender in turn, records of accounts before move requests, so one sender's backlog cannot hold up the others. A move request read from the queue opens its approval window when it is recorded. It is processed as it would have been at its block, but against the registry as it is when it is read. After `IPFS_RETRY_ATTEMPTS` it is marked `failed` (logged at ERROR). To try a failed record again: `UPDATE chain_record_queue SET status = 'pending', attempts = 0, next_attempt_at = UTC_TIMESTAMP() WHERE txid = '<txid>';`
 - **An IPFS document is invalid** (not a JSON object, larger than `IPFS_MAX_BYTES`, or not what its record says): the record is dropped with a log line. A document is content-addressed, so it cannot become valid later.
 - **A record the database refuses, or that fails while it is processed:** it is undone on its own and logged at ERROR as `Record XX_ in <txid> (block N) skipped: ...`; the block's other records stand.
 - A queued record whose block left the chain is marked `dropped`.
