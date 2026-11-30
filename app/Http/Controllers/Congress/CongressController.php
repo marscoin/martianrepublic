@@ -17,6 +17,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Models\Vote;
 use App\Notifications\BallotReadyNotification;
+use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -66,7 +67,7 @@ class CongressController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -176,7 +177,7 @@ class CongressController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -226,7 +227,7 @@ class CongressController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -302,7 +303,7 @@ class CongressController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }

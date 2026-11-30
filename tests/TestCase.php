@@ -2,6 +2,8 @@
 
 namespace Tests;
 
+use App\Services\TwoFactorSession;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\Schema;
@@ -70,6 +72,17 @@ abstract class TestCase extends BaseTestCase
             'session.table' => 'sessions',
         ]);
         $this->checkAllModelsForHardcodedConnections();
+    }
+
+    /**
+     * Sign in as the user, in a browser session that has passed the second
+     * sign-in step (see App\Services\TwoFactorSession).
+     */
+    public function actingAsVerified(Authenticatable $user, string $how = TwoFactorSession::BY_CODE): static
+    {
+        return $this->actingAs($user)->withSession([
+            TwoFactorSession::KEY => ['user' => (string) $user->getAuthIdentifier(), 'how' => $how, 'at' => time()],
+        ]);
     }
 
     // Add a method that actually runs our specific migrations

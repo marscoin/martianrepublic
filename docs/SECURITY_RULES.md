@@ -17,6 +17,10 @@ These apply to every contributor and every AI session working in this repository
 - Every endpoint that takes an id gets a feature test showing that another user's id is refused.
 - Rate-limit endpoints that read sensitive data or write anything. Uploads must check the owner, the type and the path, and must never be executable.
 
+## Signing in on the website
+- A signed-in web session reaches the wallet, the web `/api/*` routes, Congress, the forum and inventory only after it passed the second step in that session: an authenticator code, or a sign-in with the app's QR code (a signature by the civic key, which counts as the second step). See `App\Services\TwoFactorSession`.
+- Put new signed-in web routes in a group with `['auth', 'twofa']`. Never decide access from `profile.openchallenge`: it is one flag for the whole account, shared by every browser.
+
 ## When you touch a controller
 Check every action in it against these rules, not only the lines you change. Report anything you find, even when it is outside your task.
 

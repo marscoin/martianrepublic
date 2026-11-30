@@ -61,16 +61,17 @@ Route::get('/status', [StatusController::class, 'showStatus']);
 Route::get('/forum', [ForumController::class, 'index'])->name('forum.home');
 Route::get('/forum/t/{id}-{slug?}', [ForumController::class, 'show'])->where('id', '[0-9]+')->name('forum.thread.show');
 Route::get('/forum/c/{id}-{slug?}', [ForumController::class, 'categoryThreads'])->where('id', '[0-9]+')->name('forum.category');
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/forum/thread', [ForumController::class, 'storeThread'])->middleware('throttle:5,1')->name('forum.thread.store');
     Route::post('/forum/t/{id}/post', [ForumController::class, 'storePost'])->middleware('throttle:10,1')->name('forum.post.store');
 });
 
 //
-// Wallet (all require authentication)
+// Wallet (all require authentication, and a session that passed the second
+// sign-in step: see App\Services\TwoFactorSession)
 // ==================================================================================
 
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::any('/wallet/dashboard', [DashboardController::class, 'showDashboard']);
     Route::get('/wallet/profile', [DashboardController::class, 'showProfile']);
     Route::get('/wallet/dashboard/buy', [DashboardController::class, 'showBuy']);
@@ -92,7 +93,10 @@ Route::middleware(['auth'])->group(function () {
 
     Route::post('/wallet/createwallet', [DashboardController::class, 'postCreateWallet']);
     Route::post('/wallet/dashboard/buy', [DashboardController::class, 'postBuy']);
+});
 
+// The second sign-in step itself: signed in, not yet passed.
+Route::middleware(['auth'])->group(function () {
     Route::any('/check', [DashboardController::class, 'showChallenge']);
     Route::any('/twofa', [DashboardController::class, 'show2FA']);
     Route::any('/twofachallenge', [DashboardController::class, 'show2FAChallenge']);
@@ -122,7 +126,7 @@ Route::middleware('throttle:civic-move-web')->group(function () {
 // Inventory Routes
 // ==================================================================================
 Route::get('/inventory/all', [InventoryController::class, 'showAll']);
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/inventory/store', [InventoryController::class, 'store']);
     Route::post('/inventory/{id}/update', [InventoryController::class, 'update']);
     Route::post('/inventory/{id}/delete', [InventoryController::class, 'destroy']);
@@ -131,7 +135,7 @@ Route::middleware(['auth'])->group(function () {
 //
 // BADS Instrument Registry Routes
 // ==================================================================================
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::get('/inventory/instruments', [InstrumentController::class, 'index'])->name('instruments.index');
     Route::get('/inventory/instruments/create', [InstrumentController::class, 'create'])->name('instruments.create');
     Route::post('/inventory/instruments', [InstrumentController::class, 'store'])->name('instruments.store');
@@ -147,7 +151,7 @@ Route::post('/api/ai/chat', [AiHelperController::class, 'chat'])->middleware('th
 
 Route::get('/congress/all', [CongressController::class, 'showAll']);
 Route::get('/congress/proposal/{id?}', [CongressController::class, 'proposal']);
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::any('/congress/voting', [CongressController::class, 'showVoting']);
     Route::any('/congress/voting/new', [CongressController::class, 'newProposal']);
     Route::get('/congress/ballot/pending', [CongressController::class, 'pendingBallots']);
@@ -196,9 +200,9 @@ Route::get('/map/all', [MapController::class, 'showAll']);
 Route::get('/map/embed', [MapController::class, 'embed']);
 
 //
-// Internal API (all require authentication)
+// Internal API (all require authentication and the second sign-in step)
 // ==================================================================================
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'twofa'])->group(function () {
     Route::get('/api/balance/{account?}', [App\Http\Controllers\Wallet\ApiController::class, 'getBalance']);
     Route::post('/api/permapinpic', [App\Http\Controllers\Wallet\ApiController::class, 'permapinpic']);
     Route::post('/api/permapinvideo', [App\Http\Controllers\Wallet\ApiController::class, 'permapinvideo']);

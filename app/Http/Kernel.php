@@ -8,6 +8,7 @@ use App\Http\Middleware\EnforceSessionEpoch;
 use App\Http\Middleware\InjectSentryJs;
 use App\Http\Middleware\PreventRequestsDuringMaintenance;
 use App\Http\Middleware\RedirectIfAuthenticated;
+use App\Http\Middleware\RequireTwoFactor;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\TrimStrings;
 use App\Http\Middleware\TrustProxies;
@@ -89,6 +90,7 @@ class Kernel extends HttpKernel
         'password.confirm' => RequirePassword::class,
         'signed' => ValidateSignature::class,
         'throttle' => ThrottleRequests::class,
+        'twofa' => RequireTwoFactor::class,
         'verified' => EnsureEmailIsVerified::class,
     ];
 }

@@ -7,6 +7,7 @@ use App\Includes\AppHelper;
 use App\Models\CivicWallet;
 use App\Models\Profile;
 use App\Models\Publication;
+use App\Services\TwoFactorSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\View;
@@ -35,7 +36,7 @@ class LogbookController extends Controller
             if (! $profile) {
                 return Redirect::to('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return Redirect::to('/twofachallenge');
                 }
             }

@@ -10,6 +10,7 @@ use App\Models\Feed;
 use App\Models\Profile;
 use App\Models\Proposal;
 use App\Models\User;
+use App\Services\TwoFactorSession;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -83,7 +84,7 @@ class IdentityController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -203,7 +204,7 @@ class IdentityController extends Controller
             if (! $myprofile) {
                 return redirect('/twofa');
             } else {
-                if ($myprofile->openchallenge == 1 || is_null($myprofile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }

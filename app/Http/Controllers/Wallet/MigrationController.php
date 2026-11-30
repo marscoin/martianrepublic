@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Citizen;
 use App\Models\CivicWallet;
 use App\Models\Profile;
+use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ class MigrationController extends Controller
         if (! $profile) {
             return redirect('/twofa');
         }
-        if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+        if (! TwoFactorSession::passed()) {
             return redirect('/twofachallenge');
         }
 

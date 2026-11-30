@@ -6,6 +6,7 @@ use App\Models\Post;
 use App\Models\Profile;
 use App\Models\Thread;
 use App\Models\User;
+use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -393,7 +394,7 @@ class ForumController extends Controller
             return redirect('/twofa');
         }
 
-        if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+        if (! TwoFactorSession::passed()) {
             return redirect('/twofachallenge');
         }
 

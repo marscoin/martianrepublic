@@ -11,6 +11,7 @@ use App\Models\MSession;
 use App\Models\Profile;
 use App\Models\RetiredAddress;
 use App\Models\User;
+use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -143,6 +144,9 @@ class AuthApiController extends Controller
                 }
 
                 Auth::login($user); // Authenticate the user
+                // Signed by the civic key in the app: no authenticator code
+                // on top (see TwoFactorSession).
+                TwoFactorSession::markPassed(TwoFactorSession::BY_APP_SIGNATURE);
                 session()->save(); // Ensure the session is saved immediately
 
                 Log::debug('User authenticated immediately after login: '.(Auth::check() ? 'true' : 'false'));

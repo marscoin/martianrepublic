@@ -235,7 +235,7 @@ test('IdentityController showAll works for authenticated users with wallet', fun
         'create_citizen' => true,
     ]);
 
-    $this->actingAs($user);
+    $this->actingAsVerified($user);
     $controller = app()->make(IdentityController::class);
     $response = $controller->showAll();
 
@@ -252,7 +252,7 @@ test('the registry lists as members only applications the chain tracker saw mine
     Feed::create(['userid' => $prober->id, 'address' => $proberWallet->public_addr, 'tag' => 'GP', 'txid' => 'deadbeef']);
     Feed::create(['userid' => $member->id, 'address' => $memberWallet->public_addr, 'tag' => 'GP', 'txid' => 'deadbeef']);
 
-    $this->actingAs($viewer);
+    $this->actingAsVerified($viewer);
     $view = app()->make(IdentityController::class)->showAll();
 
     $listed = collect($view->everyPublic);

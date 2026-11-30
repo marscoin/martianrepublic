@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\TwoFactorSession;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Listeners\SendEmailVerificationNotification;
@@ -31,11 +32,13 @@ class EventServiceProvider extends ServiceProvider
     public function boot()
     {
         // Every web sign-in (password, QR hand-off, remember-me cookie) notes
-        // when it happened, for EnforceSessionEpoch.
+        // when it happened, for EnforceSessionEpoch, and starts without the
+        // second sign-in step (TwoFactorSession) until it passes it again.
         Event::listen(Login::class, function (Login $event) {
             $guard = Auth::guard($event->guard);
             if ($guard instanceof SessionGuard) {
                 $guard->getSession()->put('auth_since', now()->getTimestamp());
+                $guard->getSession()->forget(TwoFactorSession::KEY);
             }
         });
     }

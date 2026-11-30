@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Planet;
 
 use App\Http\Controllers\Controller;
 use App\Models\Profile;
+use App\Services\TwoFactorSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\View;
 
@@ -29,7 +30,7 @@ class MapController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }

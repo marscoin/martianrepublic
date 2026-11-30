@@ -96,7 +96,7 @@ test('the website migration refuses to start or confirm a move', function () {
 
     $this->postJson('/api/wallet/migrate/initiate', ['old_address' => $who['address'], 'new_address' => $newAddress])->assertStatus(401);
 
-    $this->actingAs($who['user'])
+    $this->actingAsVerified($who['user'])
         ->postJson('/api/wallet/migrate/initiate', ['old_address' => $who['address'], 'new_address' => $newAddress])
         ->assertStatus(403)
         ->assertJsonPath('error', fn ($error) => str_contains($error, 'Move to a new wallet'))
@@ -107,7 +107,7 @@ test('the website migration refuses to start or confirm a move', function () {
         'user_id' => $uid, 'old_address' => $who['address'], 'new_address' => $newAddress, 'status' => 'pending',
         'old_encrypted_seed' => 'seed', 'created_at' => now(), 'updated_at' => now(),
     ]);
-    $this->actingAs($who['user'])
+    $this->actingAsVerified($who['user'])
         ->postJson('/api/wallet/migrate/confirm', ['migration_id' => $id, 'txid' => str_repeat('a', 64), 'encrypted_seed' => 'new-seed'])
         ->assertStatus(403);
 
@@ -124,7 +124,7 @@ test('the migrate page explains the move happens in the app', function () {
         'status' => 'confirmed', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
-    $this->actingAs($who['user'])->get('/wallet/migrate')->assertOk()
+    $this->actingAsVerified($who['user'])->get('/wallet/migrate')->assertOk()
         ->assertSee('Move to a new wallet')->assertSee($who['address'])->assertSee('confirmed')
         ->assertDontSee('/api/wallet/migrate/initiate')->assertDontSee('old-encrypted-seed-value');
 });
@@ -142,7 +142,7 @@ test('a civic reset is refused once the account has any civic history', function
         'move' => CivicMove::create(['user_id' => $uid, 'old_address' => $who['address'], 'new_address' => 'Mnew', 'ref' => str_repeat('c', 32), 'status' => 'expired']),
     };
 
-    $this->actingAs($who['user'])
+    $this->actingAsVerified($who['user'])
         ->postJson('/wallet/forget', ['hdwallet_id' => $who['civic']->id, 'civic_reset' => 1])
         ->assertStatus(403)->assertJsonStructure(['error']);
 
@@ -153,7 +153,7 @@ test('a civic reset is refused once the account has any civic history', function
 test('an account without civic history can still reset its civic wallet', function () {
     $who = hardenedCitizen();
 
-    $this->actingAs($who['user'])
+    $this->actingAsVerified($who['user'])
         ->postJson('/wallet/forget', ['hdwallet_id' => $who['civic']->id, 'civic_reset' => 1])
         ->assertOk();
 
@@ -166,9 +166,9 @@ test('a civic wallet is not re-created for an account that had one', function ()
     DB::table('civic_wallet_migrations')->insert(['user_id' => $uid, 'old_address' => 'Mold', 'new_address' => 'Mnew', 'status' => 'confirmed']);
     $form = ['public_addr' => 'MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u', 'password' => 'enc', 'wallet_name' => 'MARS'];
 
-    $this->actingAs($who['user'])->post('/wallet/createwallet', $form)
+    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', $form)
         ->assertRedirect('/wallet/migrate')->assertSessionHas('civic_notice');
-    $this->actingAs($who['user'])->postJson('/wallet/createwallet', $form)->assertStatus(403);
+    $this->actingAsVerified($who['user'])->postJson('/wallet/createwallet', $form)->assertStatus(403);
 
     expect(CivicWallet::where('user_id', $uid)->exists())->toBeFalse();
     expect(HDWallet::where('user_id', $uid)->exists())->toBeFalse();
@@ -177,7 +177,7 @@ test('a civic wallet is not re-created for an account that had one', function ()
 test('an account with a civic wallet gets an ordinary wallet, never a second civic one', function () {
     $who = hardenedCitizen();
 
-    $this->actingAs($who['user'])->post('/wallet/createwallet', ['public_addr' => 'MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u', 'password' => 'enc', 'wallet_name' => 'MARS']);
+    $this->actingAsVerified($who['user'])->post('/wallet/createwallet', ['public_addr' => 'MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u', 'password' => 'enc', 'wallet_name' => 'MARS']);
 
     expect(CivicWallet::where('user_id', $who['user']->id)->value('public_addr'))->toBe($who['address']);
     expect(HDWallet::where('user_id', $who['user']->id)->value('public_addr'))->toBe('MBQv7UQwYkcUuWt6aZQe8Wd2n6sZq3cm8u');

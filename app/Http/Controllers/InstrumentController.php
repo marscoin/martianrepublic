@@ -10,6 +10,7 @@ use App\Models\Bads\Instrument;
 use App\Models\Bads\OversightCommittee;
 use App\Models\CivicWallet;
 use App\Models\Profile;
+use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +52,7 @@ class InstrumentController extends Controller
 
                 return $ctx;
             }
-            if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+            if (! TwoFactorSession::passed()) {
                 $ctx->redirect = redirect('/twofachallenge');
 
                 return $ctx;

@@ -11,6 +11,7 @@ use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\Proposal;
 use App\Models\User;
+use App\Services\TwoFactorSession;
 use BaconQrCode\Renderer\Image\ImagickImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
 use BaconQrCode\Renderer\RendererStyle\RendererStyle;
@@ -76,9 +77,13 @@ class DashboardController extends Controller
                 $valid = $google2fa->verifyKey($google2fa_secret, $secret);
 
                 if ($valid) {
+                    Cache::forget($cacheKey);
                     $profile->twofaset = 1;
                     $profile->save();
                     $view->isvalid = 'Success';
+                    // A valid code from the authenticator passes this session.
+                    TwoFactorSession::markPassed(TwoFactorSession::BY_CODE);
+                    session()->regenerate();
 
                     return redirect('wallet/dashboard')->with('success', 'Two-factor authentication enabled! Your account is now secured.');
                 } else {
@@ -167,15 +172,23 @@ class DashboardController extends Controller
                 }
 
                 $profile = Profile::where('userid', '=', Auth::user()->id)->first();
+                if (! TwoFactorSession::hasAuthenticator($profile)) {
+                    return redirect('/twofa');
+                }
                 $google2fa_secret = $profile->twofakey;
                 $valid = $google2fa->verifyKey($google2fa_secret, $secret);
                 if ($valid) {
                     Cache::forget($cacheKey);
 
+                    // Kept for older code paths only; access is decided by
+                    // the session (TwoFactorSession), never by this flag.
                     $profile->openchallenge = 0;
                     $profile->save();
 
-                    return redirect('wallet/dashboard');
+                    TwoFactorSession::markPassed(TwoFactorSession::BY_CODE);
+                    session()->regenerate();
+
+                    return redirect()->intended('/wallet/dashboard');
                 } else {
                     Cache::put($cacheKey, $attempts + 1, now()->addMinutes(15));
                     $view = View::make('wallet.challenge2fa');
@@ -183,6 +196,10 @@ class DashboardController extends Controller
                     return $view;
                 }
             } else {
+                // No authenticator set up yet: set one up first.
+                if (! TwoFactorSession::hasAuthenticator(Profile::where('userid', '=', $uid)->first())) {
+                    return redirect('/twofa');
+                }
                 $view = View::make('wallet.challenge2fa');
 
                 return $view;
@@ -226,7 +243,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -295,7 +312,7 @@ class DashboardController extends Controller
         if (! $profile) {
             return redirect('/twofa');
         }
-        if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+        if (! TwoFactorSession::passed()) {
             return redirect('/twofachallenge');
         }
 
@@ -348,7 +365,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -426,7 +443,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -531,7 +548,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -750,7 +767,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -776,7 +793,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -805,7 +822,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
@@ -832,7 +849,7 @@ class DashboardController extends Controller
             if (! $profile) {
                 return redirect('/twofa');
             } else {
-                if ($profile->openchallenge == 1 || is_null($profile->openchallenge)) {
+                if (! TwoFactorSession::passed()) {
                     return redirect('/twofachallenge');
                 }
             }
