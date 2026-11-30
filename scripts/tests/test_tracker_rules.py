@@ -298,6 +298,12 @@ class Endorsements(TrackerTestCase):
     def setUp(self):
         super().setUp()
         self.applicant = self.user(A('applicant'), hd=[A('applicanthd')])
+        self.applied(self.applicant, A('applicant'))
+
+    def applied(self, userid, address):
+        """The user's application, as the tracker records it from the chain."""
+        self.db.insert('feed', address=address, userid=userid, tag='GP', message='General Application', txid=f'gp{userid}',
+                       blockid=50, mined='2026-01-01 00:00:00')
 
     def test_at_least_two_endorsements_are_required(self):
         self.assertEqual(tracker.endorsements_required(self.db), 2)
@@ -412,11 +418,31 @@ class Endorsements(TrackerTestCase):
 
     def test_a_citizen_is_not_made_a_citizen_again(self):
         citizen = self.user(A('already'), citizen=True, ct_block=10)
+        self.applied(citizen, A('already'))
         (first, _), (second, _) = self.citizens(2)
         self.endorse(first, A('already'))
         self.endorse(second, A('already'))
         self.assertEqual(len(self.feed('CT', userid=citizen)), 1)
         self.assertEqual(self.db.one('SELECT citizen_count FROM population WHERE block = 100')['citizen_count'], 0)
+
+    def test_citizenship_waits_for_an_application_on_the_chain(self):
+        # Review L6: citizenship could be granted to an account that never applied.
+        (first, _), (second, _) = self.citizens(2)
+        newcomer = self.user(A('newcomer'))
+        self.endorse(first, A('newcomer'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.endorse(second, A('newcomer'))
+        self.assertIn('no application on the chain', ' '.join(logs.output))
+        self.assertEqual(self.profile(newcomer)['endorse_cnt'], 2)
+        self.assertFalse(self.profile(newcomer)['citizen'])
+        self.assertEqual(self.feed('CT', userid=newcomer), [])
+
+        # The application arrives: the endorsements made before it count now.
+        self.ipfs['QmNewcomerApp'] = {'data': {'firstName': 'New', 'lastName': 'Comer',
+                                               'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}
+        self.record('GP_QmNewcomerApp', A('newcomer'))
+        self.assertEqual(self.profile(newcomer)['citizen'], 1)
+        self.assertEqual(len(self.feed('CT', userid=newcomer)), 1)
 
     def test_endorsements_signed_with_citizens_web_wallet_keys_do_not_count(self):
         # Review H3: two citizens' web-wallet keys (whose seeds the server

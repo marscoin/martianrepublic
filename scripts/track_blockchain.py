@@ -983,10 +983,18 @@ def grant_citizenship(cur, db, userid, endorsed_address, txid, height, blockdate
     update_population_count(cur, db, height, 'CT')
 
 
+def has_application_on_chain(cur, userid):
+    """Whether the tracker has recorded an application (GP) of the user from the chain."""
+    cur.execute("SELECT 1 FROM feed WHERE tag = 'GP' AND userid = %s AND blockid IS NOT NULL LIMIT 1", (userid,))
+    return cur.fetchone() is not None
+
+
 def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link):
     """
     Recounts the target's endorsements and grants citizenship once, when the
-    count first reaches the threshold. A citizen is never granted it again.
+    count first reaches the threshold and the target's application is on the
+    chain (it is evaluated again when the application is recorded). A citizen
+    is never granted it again.
     """
     endorsers = counted_endorsers(cur, target_userid)
     required = endorsements_required(cur)
@@ -995,8 +1003,12 @@ def evaluate_citizenship(cur, db, target_userid, endorsed_address, txid, height,
     if is_citizen_user(cur, target_userid):
         logger.info(f"User {target_userid} is already a citizen; citizenship is not granted again")
         return
-    if len(endorsers) >= required:
-        grant_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link)
+    if len(endorsers) < required:
+        return
+    if not has_application_on_chain(cur, target_userid):
+        logger.warning(f"User {target_userid} has enough endorsements, but no application on the chain: citizenship waits for one")
+        return
+    grant_citizenship(cur, db, target_userid, endorsed_address, txid, height, blockdate, embedded_link)
 
 
 def process_endorsement(cur, db, addr, head, body, userid, txid, height, blockdate, block_hash):
@@ -1117,6 +1129,8 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     if not seen_before:
         update_population_count(cur, db, height, head)
     mark_application_processed(cur, db, userid)
+    # Endorsements that came before the application count now.
+    evaluate_citizenship(cur, db, userid, addr, txid, height, blockdate, embedded_link)
 
 
 def cache_logbook_entry(cur, db, addr, head, body, userid, txid, height, blockdate):
