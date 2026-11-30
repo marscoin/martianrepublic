@@ -73,9 +73,14 @@
 
     function close()
     {
-        // Clear keys immediately
+        // Clear keys immediately: in every open tab when the user locked,
+        // in this tab only when it had no key to begin with.
         if (typeof WalletKey !== 'undefined') {
+            @if (($lock_scope ?? 'all') === 'tab')
             WalletKey.clear();
+            @else
+            WalletKey.lockAll();
+            @endif
         }
         try { sessionStorage.removeItem("key"); sessionStorage.removeItem("_allMnemonics"); } catch (e) {}
         localStorage.removeItem("key");

@@ -1709,12 +1709,15 @@
         }
 
         $(document).ready(function() {
-            const unlockedWallet = WalletKey.get()
+            // The key of this tab, or one handed over by another unlocked tab.
+            WalletKey.ready().then(function(unlockedWallet) {
 
             if(!unlockedWallet)
             {
                 console.log("No Wallet Found.")
-                // Lock (POST), which clears this tab and shows the unlock page.
+                // No unlocked tab answered: close the wallet (POST) for this
+                // tab only, and show the unlock page.
+                document.getElementById('lock-wallet-scope').value = 'tab';
                 document.getElementById('lock-wallet-form').submit();
             }
             else {
@@ -1811,6 +1814,7 @@
                     $('#hd-total-balance').text('{{ $balance ?? "0" }} MARS');
                 });
             }
+            });
 
 
             let cur_currency = "MARS";

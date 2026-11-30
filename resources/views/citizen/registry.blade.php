@@ -630,10 +630,12 @@ $('#donateModal').on('show.bs.modal', function (event) {
 
 $(document).ready(function() {
 
-var mem = WalletKey.get();
-if (!mem || mem == ""){
-    alert("Coul not retrieve wallet key. Please disconnect and reconnect your wallet.")
-}
+// The key may come from another unlocked tab a moment after load.
+WalletKey.ready().then(function(mem) {
+    if (!mem) {
+        alert("Could not retrieve wallet key. Please disconnect and reconnect your wallet.")
+    }
+});
 
 
 $.ajaxSetup({

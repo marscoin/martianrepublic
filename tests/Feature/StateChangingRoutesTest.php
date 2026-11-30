@@ -6,11 +6,12 @@
  * open a wallet or reset the second sign-in step.
  */
 
+use App\Http\Kernel;
+use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\CivicWallet;
 use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Route;
 use Tests\CreatesTestDatabase;
 use Tests\TestCase;
 
@@ -46,13 +47,21 @@ test('the routes are POST-only in the web group, which checks the CSRF token', f
         $route = collect($routes->getRoutes())->first(fn ($r) => $r->uri() === $uri);
         expect($route->methods())->toBe(['POST']);
     }
-    expect(app(\App\Http\Kernel::class)->getMiddlewareGroups()['web'])->toContain(\App\Http\Middleware\VerifyCsrfToken::class);
+    expect(app(Kernel::class)->getMiddlewareGroups()['web'])->toContain(VerifyCsrfToken::class);
 });
 
 test('locking by POST closes the wallet', function () {
     [$user, $profile] = walletOwner();
 
-    $this->actingAsVerified($user)->post('/wallet/dashboard/hd-close')->assertOk();
+    // The Lock button locks every tab; a tab that had no key closes only itself.
+    $closeScript = function (array $form) use ($user) {
+        $html = $this->actingAsVerified($user)->post('/wallet/dashboard/hd-close', $form)->assertOk()->getContent();
+        preg_match('#function close\(\)(.*?)/api/closewallet#s', $html, $m);
+
+        return $m[1];
+    };
+    expect($closeScript([]))->toContain('WalletKey.lockAll();')->not->toContain('WalletKey.clear();');
+    expect($closeScript(['scope' => 'tab']))->toContain('WalletKey.clear();')->not->toContain('WalletKey.lockAll();');
 
     expect($profile->fresh()->civic_wallet_open)->toBe(0);
 });

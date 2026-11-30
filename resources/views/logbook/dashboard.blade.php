@@ -831,10 +831,12 @@
 
     <script>
     $(document).ready(function() {
-        if (WalletKey.get() === null) {
-            alert("Error: Key is not loaded. Please make sure your key is properly loaded.");
-            return;
-        }
+        // The key may come from another unlocked tab a moment after load.
+        WalletKey.ready().then(function(key) {
+            if (key === null) {
+                alert("Error: Key is not loaded. Please make sure your key is properly loaded.");
+            }
+        });
 
         $.ajaxSetup({
             headers: {

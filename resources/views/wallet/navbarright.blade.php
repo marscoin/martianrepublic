@@ -54,7 +54,7 @@
           <i class="fa fa-window-close-o"></i>
           &nbsp;&nbsp;Lock Wallet
         </a>
-        <form id="lock-wallet-form" method="POST" action="/wallet/dashboard/hd-close" style="display:none">@csrf</form>
+        <form id="lock-wallet-form" method="POST" action="/wallet/dashboard/hd-close" style="display:none">@csrf<input type="hidden" name="scope" id="lock-wallet-scope" value="all"></form>
       </li>
       <li>
         <a href="/logout" onclick="flushLocalStorage();">
@@ -79,9 +79,9 @@
   function flushLocalStorage () {
 
 
-      // The unlocked wallet (this tab's sessionStorage) and any copy an
-      // earlier version left in localStorage.
-      WalletKey.clear();
+      // The unlocked wallet, in every open tab, and any copy an earlier
+      // version left in localStorage.
+      WalletKey.lockAll();
 
       return
   }

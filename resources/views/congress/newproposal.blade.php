@@ -726,10 +726,10 @@
     }
 
     $(document).ready(function() {
-        if (WalletKey.get() === null) {
+        WalletKey.ready().then(function(key) {
             // Key not loaded - user may need to reconnect wallet
-            console.log("WalletKey not loaded");
-        }
+            if (key === null) console.log("WalletKey not loaded");
+        });
 
         async function doAjax(ajaxurl, args) {
             try {

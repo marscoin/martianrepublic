@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
  * The unlocked wallet now lives in the tab's sessionStorage
  * (resources/views/partials/wallet-key.blade.php). On pages shown to a
  * signed-out visitor (after logout, or when the session expired) the script
- * clears that as well.
+ * clears that as well, and tells the site's other open tabs to lock.
  */
 class ClearWalletStorage
 {
@@ -55,6 +55,8 @@ class ClearWalletStorage
         $script = 'try{'.$legacy.'.forEach(function(k){localStorage.removeItem(k)})}catch(e){}';
         if ($guest) {
             $script .= 'try{'.json_encode(self::SESSION_KEYS).'.forEach(function(k){sessionStorage.removeItem(k)})}catch(e){}';
+            // And every other open tab (partials/wallet-key.blade.php listens).
+            $script .= 'try{new BroadcastChannel("mr-wallet-key").postMessage({type:"lock"})}catch(e){}';
         }
 
         return '<script>'.$script.'</script>';

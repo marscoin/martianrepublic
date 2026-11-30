@@ -564,7 +564,7 @@ class DashboardController extends Controller
     }
 
     // Show HD Wallet (Close)
-    protected function showHDClose()
+    protected function showHDClose(Request $request)
     {
         if (Auth::check()) {
             $uid = Auth::user()->id;
@@ -585,7 +585,8 @@ class DashboardController extends Controller
             // Render the close view so client-side JS can clear localStorage,
             // then redirect via JS. Previously this was a server redirect which
             // meant the close() JS function never ran and keys persisted.
-            $view = View::make('wallet.hd-close');
+            // 'tab': this tab had no key; other tabs keep theirs.
+            $view = View::make('wallet.hd-close', ['lock_scope' => $request->input('scope') === 'tab' ? 'tab' : 'all']);
             $view->wallet_open = 0;
 
             return $view;
