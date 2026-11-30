@@ -242,6 +242,26 @@ test('IdentityController showAll works for authenticated users with wallet', fun
     expect($response)->toBeInstanceOf(View::class);
 });
 
+test('the registry lists as members only applications the chain tracker saw mined', function () {
+    \Illuminate\Support\Facades\Cache::flush();
+    ['user' => $viewer] = createUserWithWallet(['civic_wallet_open' => 1, 'create_citizen' => true]);
+    ['user' => $member, 'wallet' => $memberWallet] = createUserWithWallet(['email' => 'member@test.com', 'create_citizen' => true]);
+    ['user' => $prober, 'wallet' => $proberWallet] = createUserWithWallet(['email' => 'prober@test.com', 'create_citizen' => true]);
+    Feed::create(['userid' => $member->id, 'address' => $memberWallet->public_addr, 'tag' => 'GP', 'txid' => str_repeat('a', 64), 'blockid' => 100, 'mined' => now()]);
+    // A row the website once filed on a browser's word, never mined.
+    Feed::create(['userid' => $prober->id, 'address' => $proberWallet->public_addr, 'tag' => 'GP', 'txid' => 'deadbeef']);
+    Feed::create(['userid' => $member->id, 'address' => $memberWallet->public_addr, 'tag' => 'GP', 'txid' => 'deadbeef']);
+
+    $this->actingAs($viewer);
+    $view = app()->make(IdentityController::class)->showAll();
+
+    $listed = collect($view->everyPublic);
+    expect($listed->pluck('userid')->all())->toBe([$member->id]);
+    // The member's own mined record is shown, not the later unmined row.
+    expect($listed->first()->txid)->toBe(str_repeat('a', 64));
+    expect($listed->first()->mined)->not->toBeNull();
+});
+
 // ============================================================
 // BUG: failWallet should give clear error message
 // ============================================================

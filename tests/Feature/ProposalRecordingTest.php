@@ -10,8 +10,12 @@
 
 use App\Http\Controllers\Wallet\ApiController;
 use App\Includes\AppHelper;
+use App\Models\CivicMove;
+use App\Models\CivicWallet;
 use App\Models\Proposal;
+use App\Models\RetiredAddress;
 use App\Models\User;
+use App\Services\BlockchainRpc;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -19,6 +23,33 @@ use Tests\CreatesTestDatabase;
 use Tests\TestCase;
 
 const PROPOSAL_CID = 'Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw';
+
+const PROPOSAL_AUTHOR = 'MU9wWe1Zj6jkpSphWNXPYmn5yum6DtYC8x';
+
+/**
+ * A node (no real one is called) that knows one proposal transaction, in its
+ * mempool, carrying PR_<cid> and spending a coin of $signer.
+ */
+function proposalNode(string $cid, string $signer, string $txid = ''): void
+{
+    $txid = $txid ?: str_repeat('ab', 32);
+    $funding = str_repeat('cd', 32);
+    $transactions = [
+        $txid => ['vin' => [['txid' => $funding, 'vout' => 0]], 'vout' => [
+            ['scriptPubKey' => ['asm' => 'OP_RETURN '.bin2hex('PR_'.$cid), 'type' => 'nulldata']],
+        ]],
+        $funding => ['vout' => [['scriptPubKey' => ['address' => $signer]]]],
+    ];
+    app()->instance(BlockchainRpc::class, new class($transactions) extends BlockchainRpc
+    {
+        public function __construct(private array $transactions) {}
+
+        public function call(string $method, array $params = [], int $timeout = 30): mixed
+        {
+            return $method === 'getrawtransaction' ? ($this->transactions[$params[0]] ?? null) : null;
+        }
+    });
+}
 
 uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
     $this->createCoreTables();
@@ -72,7 +103,16 @@ uses(TestCase::class, CreatesTestDatabase::class)->beforeEach(function () {
             $table->string('firstname', 100)->nullable();
             $table->string('lastname', 100)->nullable();
         });
+    }    $this->createWalletTables();
+    foreach ([
+        '2026_03_31_000001_create_civic_wallet_migrations_table.php',
+        '2026_11_30_000001_create_civic_moves_table.php',
+        '2026_11_30_000003_create_retired_addresses_table.php',
+    ] as $file) {
+        (require database_path('migrations/'.$file))->up();
     }
+    // By default the node knows the proposal transaction, signed by the author.
+    proposalNode(PROPOSAL_CID, PROPOSAL_AUTHOR);
 });
 
 function recordProposal(array $overrides = []): Illuminate\Http\JsonResponse
@@ -92,6 +132,7 @@ function recordProposal(array $overrides = []): Illuminate\Http\JsonResponse
 function signedInCitizen(): User
 {
     $user = User::forceCreate(['fullname' => 'Test Citizen', 'email' => 'citizen@example.org', 'password' => 'x']);
+    CivicWallet::create(['user_id' => $user->id, 'wallet_type' => 'MARS', 'public_addr' => PROPOSAL_AUTHOR]);
     test()->actingAs($user);
 
     return $user;
@@ -162,4 +203,54 @@ test('links to other hosts, malformed IDs and malformed transaction IDs are refu
     expect(recordProposal(['txid' => 'xyz'])->getStatusCode())->toBe(400);
     expect(recordProposal(['message' => 'not json'])->getStatusCode())->toBe(400);
     expect(Proposal::count())->toBe(0);
+});
+
+// ============================================================
+// Only a transaction the node knows is recorded ahead of its block
+// ============================================================
+
+test('a proposal is not recorded for a transaction the node does not know', function () {
+    signedInCitizen();
+    proposalNode(PROPOSAL_CID, PROPOSAL_AUTHOR, str_repeat('ef', 32));
+
+    expect(recordProposal()->getStatusCode())->toBe(422);
+    expect(Proposal::count())->toBe(0);
+    expect(DB::table('forum_threads')->count())->toBe(0);
+});
+
+test('a proposal is not recorded for a transaction carrying another proposal', function () {
+    signedInCitizen();
+    proposalNode('QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco', PROPOSAL_AUTHOR);
+
+    expect(recordProposal()->getStatusCode())->toBe(422);
+    expect(Proposal::count())->toBe(0);
+});
+
+test('a proposal is not recorded for a transaction someone else signed', function () {
+    signedInCitizen();
+    proposalNode(PROPOSAL_CID, 'MSomeoneElseEntirelyXXXXXXXXXXXXXX');
+
+    expect(recordProposal()->getStatusCode())->toBe(422);
+    expect(Proposal::count())->toBe(0);
+});
+
+test('a proposal must name one of the author\'s own addresses, and not a retired one', function () {
+    $user = signedInCitizen();
+    expect(recordProposal(['address' => 'MSomeoneElseEntirelyXXXXXXXXXXXXXX'])->getStatusCode())->toBe(403);
+
+    RetiredAddress::create(['address' => PROPOSAL_AUTHOR, 'user_id' => $user->id, 'reason' => 'test', 'retired_at' => now()]);
+    expect(recordProposal()->getStatusCode())->toBe(403);
+
+    RetiredAddress::query()->delete();
+    CivicMove::create(['user_id' => $user->id, 'old_address' => PROPOSAL_AUTHOR, 'new_address' => 'MNewAddressXXXXXXXXXXXXXXXXXXXXXXX', 'ref' => bin2hex(random_bytes(16)), 'status' => 'confirmed']);
+    expect(recordProposal()->getStatusCode())->toBe(403);
+    expect(Proposal::count())->toBe(0);
+});
+
+test('a recorded proposal keeps the verified signer as its address', function () {
+    signedInCitizen();
+    $proposal = Proposal::find(recordProposal()->getData()->Proposal);
+
+    expect($proposal->public_address)->toBe(PROPOSAL_AUTHOR);
+    expect($proposal->mined)->toBeNull();
 });

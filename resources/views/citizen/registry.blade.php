@@ -940,14 +940,7 @@ $("#confirm-endorse-btn").click(async (e)=>
             $("#confirm-transaction-hash").text(tx.txid);
             $(".transaction-hash-link").attr("href", "https://explore.marscoin.org/tx/" + tx.txid);
 
-            const edata = await doAjax("/api/setendorsed", {id: id});
-            if (edata && edata.error) {
-                $("#modal-message-error").text(edata.error).show();
-                $("#confirm-loading").hide();
-                $("#confirm-endorse-btn").text("Failed").prop("disabled", true);
-                return;
-            }
-
+            // The chain tracker counts the endorsement once its block is mined.
             await doAjax("/api/setfeed", {"type": "ED", "txid": tx.txid, "embedded_link": "https://ipfs.marscoin.org/ipfs/"+cid, "message": address, "address": edCivicAddr});
 
             // Success!
@@ -956,12 +949,7 @@ $("#confirm-endorse-btn").click(async (e)=>
             $("#modal-message-success").show();
             $("#confirm-endorse-btn").html('<i class="fa fa-check-circle"></i> Endorsed').prop("disabled", true).css({"background":"var(--mr-green)","border-color":"var(--mr-green)","color":"#fff"});
 
-            var msg = 'Endorsement submitted to blockchain successfully!';
-            if (edata && edata.promoted) {
-                msg += '\n\nThis person has been promoted to Citizen status!';
-            } else if (edata && edata.endorse_cnt !== undefined) {
-                msg += '\n\n(' + edata.endorse_cnt + '/' + edata.threshold + ' endorsements toward citizenship)';
-            }
+            var msg = 'Endorsement submitted to the blockchain successfully!\n\nIt counts toward citizenship once its block is mined, usually within a few minutes.';
             setTimeout(function() {
                 alert(msg);
                 window.location.reload();

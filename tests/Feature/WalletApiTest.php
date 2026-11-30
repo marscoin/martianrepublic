@@ -6,11 +6,14 @@
  */
 
 use App\Http\Controllers\Wallet\ApiController;
+use App\Includes\AppHelper;
 use App\Models\CivicWallet;
 use App\Models\Feed;
+use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\User;
 use App\Services\BlockchainRpc;
+use App\Services\PendingCivicRecords;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Tests\CreatesTestDatabase;
@@ -149,74 +152,55 @@ function setfeedRequest(string $txid, string $address, array $extra = []): Reque
     ], $extra));
 }
 
-test('setfeed does not make a user general public on a claimed txid alone', function () {
-    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
-    fakeNode([]);
+// What a browser reports it has broadcast is never a civic record: the chain
+// tracker writes the feed, and grants membership, once the block is mined.
 
-    $this->actingAs($user);
-    $response = app()->make(ApiController::class)->setfeed(setfeedRequest(str_repeat('a', 64), $wallet->public_addr));
-
-    // The page still gets its answer and the pending row, as before.
-    expect($response->getStatusCode())->toBe(200);
-    expect($response->getData(true))->toBe(['Hash' => str_repeat('a', 64)]);
-    expect(Feed::where('userid', $user->id)->where('tag', 'GP')->whereNull('mined')->count())->toBe(1);
-    $profile->refresh();
-    expect($profile->general_public)->toBe(0);
-    expect($profile->has_application)->toBe(1);
-});
-
-test('setfeed makes a user general public when the node confirms their own application transaction', function () {
-    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
+/** A node that knows the user's own, real application transaction. */
+function knownApplication(string $address): string
+{
     $txid = str_repeat('a', 64);
     $funding = str_repeat('b', 64);
     fakeNode([
         $txid => ['vin' => [['txid' => $funding, 'vout' => 0]], 'vout' => [
             ['scriptPubKey' => ['asm' => 'OP_RETURN '.bin2hex('GP_QmApplication'), 'type' => 'nulldata']],
         ]],
-        $funding => ['vout' => [['scriptPubKey' => ['address' => $wallet->public_addr]]]],
+        $funding => ['vout' => [['scriptPubKey' => ['address' => $address]]]],
     ]);
 
-    $this->actingAs($user);
-    app()->make(ApiController::class)->setfeed(setfeedRequest($txid, $wallet->public_addr));
+    return $txid;
+}
 
-    expect($profile->refresh()->general_public)->toBe(1);
+test('setfeed writes no feed row and grants nothing, even for a real transaction', function () {
+    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
+    $txid = knownApplication($wallet->public_addr);
+
+    $this->actingAs($user);
+    $response = app()->make(ApiController::class)->setfeed(setfeedRequest($txid, $wallet->public_addr));
+
+    // The page still gets the answer it waits for.
+    expect($response->getStatusCode())->toBe(200);
+    expect($response->getData(true))->toBe(['Hash' => $txid, 'status' => 'pending']);
+    expect(Feed::count())->toBe(0);
+    $profile->refresh();
+    expect($profile->general_public)->toBe(0);
+    expect($profile->has_application)->toBe(1);
 });
 
-test('setfeed ignores a real transaction that is not the user\'s own application', function (string $record, bool $fundedByUser) {
-    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
-    $txid = str_repeat('a', 64);
-    $funding = str_repeat('b', 64);
-    fakeNode([
-        $txid => ['vin' => [['txid' => $funding, 'vout' => 0]], 'vout' => [
-            ['scriptPubKey' => ['asm' => $record]],
-            // An output paying the user proves nothing about who signed.
-            ['scriptPubKey' => ['asm' => 'OP_DUP OP_HASH160 00 OP_EQUALVERIFY OP_CHECKSIG', 'address' => $wallet->public_addr]],
-        ]],
-        $funding => ['vout' => [['scriptPubKey' => ['addresses' => [$fundedByUser ? $wallet->public_addr : 'MSomeoneElse']]]]],
-    ]);
-
-    $this->actingAs($user);
-    app()->make(ApiController::class)->setfeed(setfeedRequest($txid, $wallet->public_addr));
-
-    expect($profile->refresh()->general_public)->toBe(0);
-})->with([
-    'signed by someone else' => ['OP_RETURN '.bin2hex('GP_QmApplication'), false],
-    'another application' => ['OP_RETURN '.bin2hex('GP_QmOther'), true],
-    'no record at all' => ['OP_DUP OP_HASH160 00 OP_EQUALVERIFY OP_CHECKSIG', true],
-]);
-
-test('setfeed no longer changes status for records other than an application', function () {
+test('a made-up transaction ID leaves no trace in the feed', function (string $txid, int $status) {
     ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
     fakeNode([]);
 
     $this->actingAs($user);
-    $response = app()->make(ApiController::class)->setfeed(setfeedRequest(str_repeat('a', 64), $wallet->public_addr, ['type' => 'LB']));
+    $response = app()->make(ApiController::class)->setfeed(setfeedRequest($txid, $wallet->public_addr));
 
-    expect($response->getStatusCode())->toBe(200);
-    expect(Feed::where('userid', $user->id)->where('tag', 'LB')->count())->toBe(1);
+    expect($response->getStatusCode())->toBe($status);
+    expect(Feed::count())->toBe(0);
     expect($profile->refresh()->general_public)->toBe(0);
-    expect($profile->has_application)->toBe(0);
-});
+})->with([
+    'the "deadbeef" probe' => ['deadbeef', 422],
+    'not hex' => [str_repeat('z', 64), 422],
+    'well formed but unknown' => [str_repeat('c', 64), 200],
+]);
 
 test('setfeed refuses another person\'s address and unknown record types', function () {
     ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
@@ -228,34 +212,66 @@ test('setfeed refuses another person\'s address and unknown record types', funct
     expect($controller->setfeed(setfeedRequest(str_repeat('a', 64), $wallet->public_addr, ['type' => 'CT']))->getStatusCode())->toBe(422);
     expect(Feed::count())->toBe(0);
     expect($profile->refresh()->general_public)->toBe(0);
+    expect($profile->has_application)->toBe(0);
+});
+
+test('an application must be reported from the civic address, other records from any own address', function () {
+    ['user' => $user, 'profile' => $profile] = createWalletApiUser(['general_public' => 0]);
+    HDWallet::create(['user_id' => $user->id, 'wallet_type' => 'HD', 'public_addr' => 'MApiTestHdAddr'.str_repeat('X', 20)]);
+    $this->actingAs($user);
+    $controller = app()->make(ApiController::class);
+
+    expect($controller->setfeed(setfeedRequest(str_repeat('a', 64), 'MApiTestHdAddr'.str_repeat('X', 20)))->getStatusCode())->toBe(422);
+    expect($profile->refresh()->has_application)->toBe(0);
+    expect($controller->setfeed(setfeedRequest(str_repeat('a', 64), 'MApiTestHdAddr'.str_repeat('X', 20), ['type' => 'SP']))->getStatusCode())->toBe(200);
+    expect(Feed::count())->toBe(0);
 });
 
 test('setfeed accepts the record type under the name the join page uses', function () {
-    ['user' => $user, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
-    fakeNode([]);
+    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
     $this->actingAs($user);
     $request = new Request(['tag' => 'GP', 'txid' => str_repeat('a', 64), 'address' => $wallet->public_addr, 'embedded_link' => 'https://ipfs.marscoin.org/ipfs/QmApplication', 'message' => '']);
 
     expect(app()->make(ApiController::class)->setfeed($request)->getStatusCode())->toBe(200);
-    expect(Feed::where('userid', $user->id)->where('tag', 'GP')->count())->toBe(1);
+    expect($profile->refresh()->has_application)->toBe(1);
+    expect(Feed::count())->toBe(0);
 });
 
-test('setfeed with GP tag sets has_application flag', function () {
-    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser();
+test('records other than an application change no status', function () {
+    ['user' => $user, 'profile' => $profile, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
+    $this->actingAs($user);
 
+    $response = app()->make(ApiController::class)->setfeed(setfeedRequest(str_repeat('a', 64), $wallet->public_addr, ['type' => 'LB']));
+
+    expect($response->getStatusCode())->toBe(200);
+    expect(Feed::count())->toBe(0);
+    expect($profile->refresh()->general_public)->toBe(0);
+    expect($profile->has_application)->toBe(0);
+});
+
+test('the user\'s own pages see a reported broadcast as pending until it is mined', function () {
+    ['user' => $user, 'wallet' => $wallet] = createWalletApiUser(['general_public' => 0]);
     $this->actingAs($user);
     $controller = app()->make(ApiController::class);
-    $request = new Request([
-        'txid' => 'tx_gp_app',
-        'type' => 'GP',
-        'address' => $wallet->public_addr,
-        'embedded_link' => '',
-        'message' => 'GP Application',
-    ]);
-    $controller->setfeed($request);
+    $txid = str_repeat('d', 64);
+    $target = 'MEndorsedAddress'.str_repeat('X', 18);
 
-    $profile->refresh();
-    expect($profile->has_application)->toBe(1);
+    $controller->setfeed(setfeedRequest($txid, $wallet->public_addr));
+    $controller->setfeed(setfeedRequest(str_repeat('e', 64), $wallet->public_addr, ['type' => 'ED', 'message' => $target]));
+
+    expect(PendingCivicRecords::has($user->id, 'GP'))->toBeTrue();
+    expect(PendingCivicRecords::has($user->id, 'ED', $target))->toBeTrue();
+    expect(PendingCivicRecords::has($user->id, 'ED', 'MSomeoneElse'))->toBeFalse();
+    expect(PendingCivicRecords::has($user->id + 1, 'GP'))->toBeFalse();
+
+    // Once the tracker records the mined transaction, it is no longer pending.
+    Feed::create(['userid' => $user->id, 'address' => $wallet->public_addr, 'tag' => 'GP', 'txid' => $txid, 'mined' => now()]);
+    expect(PendingCivicRecords::has($user->id, 'GP'))->toBeFalse();
+});
+
+test('the website no longer has a route that grants citizenship', function () {
+    expect(method_exists(ApiController::class, 'setendorsed'))->toBeFalse();
+    expect(method_exists(AppHelper::class, 'insertBlockchainCache'))->toBeFalse();
 });
 
 // ============================================================

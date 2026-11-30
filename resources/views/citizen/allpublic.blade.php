@@ -5,7 +5,7 @@
     <div class="col-md-8">
         @php
             $citizenCount = count($everyCitizen ?? []);
-            $endorsementThreshold = $citizenCount === 0 ? 0 : min(5, max(1, (int) ceil($citizenCount * 0.1)));
+            $endorsementThreshold = \App\Includes\CitizenshipRules::endorsementsRequired();
             $everyPublicArr = is_array($everyPublic) ? $everyPublic : (array) $everyPublic;
             $stillGP = array_filter($everyPublicArr, fn($gp) => !$gp->citizen);
             $graduated = array_filter($everyPublicArr, fn($gp) => (bool) $gp->citizen);
@@ -90,7 +90,8 @@
                     $alreadyEndorsed = \App\Models\Feed::where('userid', Auth::id())
                         ->where('tag', 'ED')
                         ->where('message', $gp->public_address)
-                        ->exists();
+                        ->exists()
+                        || \App\Services\PendingCivicRecords::has(Auth::id(), 'ED', $gp->public_address);
                 ?>
                 <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--mr-border, rgba(255,255,255,0.04)); text-align: right;">
                     @if($alreadyEndorsed)

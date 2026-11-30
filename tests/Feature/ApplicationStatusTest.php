@@ -6,6 +6,7 @@ use App\Models\Feed;
 use App\Models\HDWallet;
 use App\Models\Profile;
 use App\Models\User;
+use App\Services\PendingCivicRecords;
 use Illuminate\Support\Facades\Hash;
 use Tests\CreatesTestDatabase;
 use Tests\TestCase;
@@ -56,9 +57,17 @@ test('nothing saved yet has no application stage', function () {
 
 test('a reported broadcast that is not mined is published and pending', function () {
     $user = applicant('MPendingAddress');
-    Feed::create(['userid' => $user->id, 'address' => 'MPendingAddress', 'tag' => 'GP', 'txid' => str_repeat('a', 64)]);
+    PendingCivicRecords::remember($user->id, 'GP', str_repeat('a', 64));
 
     expect(citizenship($this, $user)['application_stage'])->toBe('published_pending');
+});
+
+test('an unmined application row in the feed is not taken for a broadcast', function () {
+    // What the website used to file on a browser's word, like the "deadbeef" probe.
+    $user = applicant('MPendingAddress');
+    Feed::create(['userid' => $user->id, 'address' => 'MPendingAddress', 'tag' => 'GP', 'txid' => 'deadbeef']);
+
+    expect(citizenship($this, $user)['application_stage'])->toBe('draft');
 });
 
 test('a mined application is confirmed', function (array $profile, string $status) {

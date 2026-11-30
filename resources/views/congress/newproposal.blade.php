@@ -792,7 +792,7 @@
                                                 location.href = "/congress/proposal/" + cacheData.Proposal;
                                             } else {
                                                 console.error("cacheproposal failed:", cacheData);
-                                                alert("Proposal submitted to blockchain but failed to save locally. TX: " + result.txid);
+                                                alert("Proposal submitted to the blockchain. It appears in Congress once its block is mined. TX: " + result.txid);
                                                 location.href = "/congress/voting";
                                             }
                                         } catch (cacheErr) {

@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CivicWallet;
-use App\Models\Feed;
 use App\Models\Organization;
 use App\Models\OrganizationActivity;
 use App\Models\OrganizationAttachment;
@@ -12,6 +11,7 @@ use App\Models\OrganizationMember;
 use App\Models\OrganizationTask;
 use App\Models\User;
 use App\Services\OrganizationWorkspace;
+use App\Services\PendingCivicRecords;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +56,8 @@ class OrganizationApiController extends Controller
         // application really is:
         //   null                 nothing saved yet
         //   'draft'              details saved on this server, nothing seen on chain
-        //   'published_pending'  the website reported a broadcast that is not mined yet
+        //   'published_pending'  the website reported a broadcast in the last
+        //                        few hours that is not mined yet
         //   'confirmed'          the application was mined (general public or citizen)
         // The server only learns of a broadcast from the mobile app when the
         // chain tracker sees it mined, so an app user goes from 'draft'
@@ -65,8 +66,7 @@ class OrganizationApiController extends Controller
         if ($profile?->citizen || $profile?->general_public) {
             $stage = 'confirmed';
         } elseif ($profile?->has_application) {
-            $stage = Feed::where('userid', $user->id)->where('tag', 'GP')->whereNotNull('txid')->whereNull('mined')->exists()
-                ? 'published_pending' : 'draft';
+            $stage = PendingCivicRecords::has($user->id, 'GP') ? 'published_pending' : 'draft';
         }
 
         return $this->read([

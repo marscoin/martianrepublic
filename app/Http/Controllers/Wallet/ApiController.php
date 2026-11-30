@@ -14,9 +14,11 @@ use App\Models\Post;
 use App\Models\Profile;
 use App\Models\Proposal;
 use App\Models\Publication;
+use App\Models\RetiredAddress;
 use App\Models\Thread;
 use App\Models\User;
 use App\Services\CivicTransactionVerifier;
+use App\Services\PendingCivicRecords;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -417,42 +419,53 @@ class ApiController extends Controller
         // The join page sends the kind of record as `tag`, the other pages as `type`.
         $action_tag = $request->input('type') ?? $request->input('tag');
         $public_address = $request->input('address');
-        $embedded_link = $request->input('embedded_link');
         $message = $request->input('message');
 
-        // This route only caches what the browser says it has just broadcast,
-        // so the page can show it before the chain tracker sees the block.
-        // It accepts the records the site itself publishes, and only for the
-        // user's own addresses, so nobody can file a row under another name.
+        // The browser reports a civic record it has just broadcast. Nothing is
+        // written to the feed here, and no status is granted: the chain
+        // tracker records the transaction, and applies its rules, once it is
+        // mined. This only remembers, for the user's own pages, that it is
+        // on its way. It accepts the records the site itself publishes, and
+        // only from the user's own addresses.
         if (! in_array($action_tag, ['GP', 'SP', 'ED', 'LB', 'PR'], true)) {
             return response()->json(['error' => 'Unknown record type.'], 422);
         }
-        $ownAddresses = array_values(array_filter(array_merge(
-            CivicWallet::where('user_id', $uid)->pluck('public_addr')->all(),
-            HDWallet::where('user_id', $uid)->pluck('public_addr')->all(),
-            Citizen::where('userid', $uid)->pluck('public_address')->all(),
-        )));
-        if (! is_string($public_address) || ! in_array($public_address, $ownAddresses, true)) {
+        if (! is_string($txid) || ! preg_match('/^[0-9a-f]{64}$/', $txid)) {
+            return response()->json(['error' => 'Invalid transaction ID.'], 422);
+        }
+        if (! is_string($public_address) || ! in_array($public_address, $this->ownAddresses($uid), true)) {
             return response()->json(['error' => 'Records must use your own address.'], 403);
         }
+        if ($action_tag === 'GP' && ! CivicWallet::where('user_id', $uid)->where('public_addr', $public_address)->exists()) {
+            return response()->json(['error' => 'An application must be signed with your civic address.'], 422);
+        }
 
-        AppHelper::insertBlockchainCache($public_address, $uid, $action_tag, $message, $embedded_link, $txid);
+        PendingCivicRecords::remember($uid, $action_tag, $txid, $action_tag === 'ED' && is_string($message) ? $message : null);
 
         $profile = Profile::where('userid', '=', $uid)->first();
         if ($profile && $action_tag === 'GP' && ! $profile->general_public) {
-            // A reported txid alone proves nothing. Membership of the general
-            // public is granted here only when the node confirms a real
-            // application transaction signed by this user; otherwise the
-            // chain tracker grants it once the transaction is mined.
-            $cid = is_string($embedded_link) ? basename(rtrim($embedded_link, '/')) : '';
-            if ($cid !== '' && app(CivicTransactionVerifier::class)->carries($txid, 'GP_'.$cid, $ownAddresses)) {
-                $profile->general_public = 1;
-            }
+            // An application on its way. Membership of the general public is
+            // granted by the chain tracker when the transaction is mined.
             $profile->has_application = 1;
             $profile->save();
         }
 
-        return response()->json(['Hash' => $txid], 200);
+        return response()->json(['Hash' => $txid, 'status' => 'pending'], 200);
+    }
+
+    /**
+     * Every address the account holds: civic, web wallets, and the address on
+     * its citizen record.
+     *
+     * @return string[]
+     */
+    private function ownAddresses(int $uid): array
+    {
+        return array_values(array_unique(array_filter(array_merge(
+            CivicWallet::where('user_id', $uid)->pluck('public_addr')->all(),
+            HDWallet::where('user_id', $uid)->pluck('public_addr')->all(),
+            Citizen::where('userid', $uid)->pluck('public_address')->all(),
+        ), fn ($address) => is_string($address) && $address !== '')));
     }
 
     /**
@@ -838,88 +851,6 @@ class ApiController extends Controller
     /**
      * @hideFromAPIDocumentation
      */
-    public function setendorsed(Request $request)
-    {
-        $endorserId = Auth::user()->id;
-        $targetUserId = $request->input('id');
-
-        // Prevent self-endorsement
-        if ((int) $endorserId === (int) $targetUserId) {
-            return response()->json(['error' => 'Cannot endorse yourself.'], 400);
-        }
-
-        // Only citizens can endorse
-        $endorserProfile = Profile::where('userid', '=', $endorserId)->first();
-        if (! $endorserProfile || ! $endorserProfile->citizen) {
-            return response()->json(['error' => 'Only citizens can endorse.'], 403);
-        }
-
-        $targetProfile = Profile::where('userid', '=', $targetUserId)->first();
-        if (! $targetProfile) {
-            return response()->json(['error' => 'User not found.'], 404);
-        }
-
-        // Cannot endorse someone who is already a citizen
-        if ($targetProfile->citizen) {
-            return response()->json(['error' => 'This user is already a citizen.'], 400);
-        }
-
-        // Check for duplicate endorsement (endorser already endorsed this target)
-        $targetCitizen = Citizen::where('userid', '=', $targetUserId)->first();
-        $targetAddress = $targetCitizen ? $targetCitizen->public_address : null;
-        if (! $targetAddress) {
-            $targetWallet = CivicWallet::where('user_id', '=', $targetUserId)->first();
-            $targetAddress = $targetWallet ? $targetWallet->public_addr : null;
-        }
-
-        if ($targetAddress) {
-            $alreadyEndorsed = Feed::where('userid', '=', $endorserId)
-                ->where('tag', '=', 'ED')
-                ->where('message', '=', $targetAddress)
-                ->exists();
-            if ($alreadyEndorsed) {
-                return response()->json(['error' => 'You have already endorsed this person.'], 400);
-            }
-        }
-
-        // Enforce endorsement limit: 1 endorsement per 10 citizens, max 5
-        $citizenCount = Profile::where('citizen', '=', 1)->count();
-        $endorsementAllowance = min(5, max(1, (int) floor($citizenCount / 10)));
-        $endorsementsGiven = Feed::where('userid', '=', $endorserId)
-            ->where('tag', '=', 'ED')
-            ->count();
-        if ($endorsementsGiven >= $endorsementAllowance) {
-            return response()->json([
-                'error' => "You have reached your endorsement limit ({$endorsementAllowance}). Each citizen may give 1 endorsement per 10 citizens in the republic (max 5).",
-            ], 400);
-        }
-
-        // Increment endorsement count
-        $targetProfile->endorse_cnt = ($targetProfile->endorse_cnt ?? 0) + 1;
-        $targetProfile->save();
-
-        // Check if target now meets the threshold for auto-upgrade to citizen
-        // Bootstrap: with 0 citizens, threshold is 0 (first pioneer auto-qualifies)
-        // Then: 1 per 10 citizens (rounded up), capped at 5
-        $endorsementThreshold = $citizenCount === 0 ? 0 : min(5, max(1, (int) ceil($citizenCount * 0.1)));
-        if ($targetProfile->endorse_cnt >= $endorsementThreshold) {
-            $targetProfile->citizen = 1;
-            $targetProfile->save();
-
-            Log::info("Auto-upgrade to citizen: user {$targetUserId} reached {$targetProfile->endorse_cnt} endorsements (threshold: {$endorsementThreshold})");
-        }
-
-        return response()->json([
-            'success' => true,
-            'endorse_cnt' => $targetProfile->endorse_cnt,
-            'threshold' => $endorsementThreshold,
-            'promoted' => (bool) $targetProfile->citizen,
-        ]);
-    }
-
-    /**
-     * @hideFromAPIDocumentation
-     */
     public function cacheproposal(Request $request)
     {
         $uid = Auth::user()->id;
@@ -952,6 +883,19 @@ class ApiController extends Controller
         $existing = Proposal::where('txid', $txid)->orWhere('ipfs_hash', $embedded_link)->first();
         if ($existing) {
             return response()->json(['Proposal' => $existing->id, 'Discussion' => $existing->discussion], 200);
+        }
+
+        // A proposal is recorded ahead of its block only when the node knows
+        // the transaction (in its mempool or on chain), it carries this
+        // proposal, and it is signed by the address given, one of the user's
+        // own that is not retired. The chain tracker confirms it when mined,
+        // and creates it itself if this step was refused.
+        $signers = array_values(array_filter($this->ownAddresses($uid), fn ($address) => ! RetiredAddress::isRetired($address)));
+        if (! is_string($public_address) || ! in_array($public_address, $signers, true)) {
+            return response()->json(['error' => 'Proposals must use your own address.'], 403);
+        }
+        if (! app(CivicTransactionVerifier::class)->carries($txid, 'PR_'.$cid, [$public_address])) {
+            return response()->json(['error' => 'The node does not know this proposal transaction. It will be recorded once it is mined.'], 422);
         }
 
         $category = $data->data->category ?? '';
