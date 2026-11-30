@@ -475,7 +475,7 @@ class FetchBudget:
 
 _fetch_budget = None  # the budget in force; None outside block and queue processing
 _failed_cids = {}  # cid -> (until, invalid): content-addressed, so invalid is for good
-_documents = {}  # documents read for the block being processed (prefetch_documents)
+_block_documents = None  # documents read for the block being processed (prefetch_documents); None otherwise
 
 
 class fetch_budget:
@@ -500,7 +500,6 @@ def reset_ipfs_state():
     global _fetch_budget
     _fetch_budget = None
     _failed_cids.clear()
-    _documents.clear()
 
 
 def remember_failed_cid(cid, invalid):
@@ -566,8 +565,8 @@ def ipfs_document(cid, move=False):
     request, which comes from an address no account knows yet and so has a
     smaller share of the budget.
     """
-    if cid in _documents:
-        return _documents[cid]
+    if _block_documents is not None and cid in _block_documents:
+        return _block_documents[cid]
     failed = _failed_cids.get(cid)
     if failed and failed[0] > time.monotonic():
         if failed[1]:
@@ -588,47 +587,90 @@ def ipfs_document(cid, move=False):
             _fetch_budget.took(time.monotonic() - started)
     if document is None:
         remember_failed_cid(cid, invalid=True)
-    else:
-        _documents[cid] = document
+    elif _block_documents is not None:
+        _block_documents[cid] = document
     return document
 
 
-def update_or_insert_applicant(cur, db, addr, application_data, userid):
+# Applications (GP_). The app pins {"data": {firstName, lastName,
+# displayName, bio, photo, video, civic}, "meta": {...}}; the website pins
+# {firstname, lastname, displayname, shortbio, avatar_link, liveness_link,
+# address, timestamp}. Photo and video must be links to the Republic's IPFS
+# gateway (a bare CID is read as one).
+IPFS_LINK = re.compile(r'^https://ipfs\.marscoin\.org/ipfs/(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,100})$')
+APPLICATION_FIELDS = {
+    # column: (app key, website key, longest)
+    'firstname': ('firstName', 'firstname', 100),
+    'lastname': ('lastName', 'lastname', 100),
+    'displayname': ('displayName', 'displayname', 200),
+    'shortbio': ('bio', 'shortbio', 2000),
+}
+APPLICATION_LINKS = {'avatar_link': ('photo', 'avatar_link'), 'liveness_link': ('video', 'liveness_link')}
+APPLICATION_DEFAULTS = {'firstname': 'DefaultFirstName', 'lastname': 'DefaultLastName'}
+
+
+def ipfs_link(value):
+    """The gateway link for a photo or video reference, '' for none, or None when it is anything else."""
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str) or len(value) > 200:
+        return None
+    value = value.strip()
+    if CID_PATTERN.match(value) and len(value) <= 100:
+        return IPFS_GATEWAY + value
+    return value if IPFS_LINK.match(value) else None
+
+
+def parse_application(document):
     """
-    Updates or inserts the applicant data into the citizen table.
+    (citizen fields, the address the application names or None, None) for
+    an application of either format, or (None, None, reason).
+    """
+    app = isinstance(document.get('data'), dict)
+    data = document['data'] if app else document
+    fields = {}
+    for column, (app_key, web_key, longest) in APPLICATION_FIELDS.items():
+        key = app_key if app else web_key
+        value = data.get(key, APPLICATION_DEFAULTS.get(column, ''))
+        if value is not None and not isinstance(value, str):
+            return None, None, f"its {key} is not text"
+        fields[column] = plain_text(value, longest)
+    for column, (app_key, web_key) in APPLICATION_LINKS.items():
+        key = app_key if app else web_key
+        link = ipfs_link(data.get(key))
+        if link is None:
+            return None, None, f"its {key} is not a link to {IPFS_GATEWAY}<CID>"
+        fields[column] = link
+    named = data.get('civic', data.get('address')) if app else data.get('address')
+    if named is not None and not isinstance(named, str):
+        return None, None, "the address it names is not text"
+    return fields, named or None, None
+
+
+def update_or_insert_applicant(cur, db, addr, fields, userid):
+    """
+    Updates or inserts the applicant data (parse_application) into the citizen table.
 
     addr is the account's civic address, which signed the application. An
     application never changes the address of an existing citizen record: it
     only fills it in when the record has none. Moving a civic identity is a
     separate step: a citizen-approved MV_ record (see the civic moves below).
     """
-    # Check if the user already exists in the citizen table
-    cur.execute("SELECT id FROM citizen WHERE userid = %s", (userid,))
-    result = cur.fetchone()
-
-    app_data = application_data.get('data', {})
-    # Then access the individual data points within this nested dictionary
-    firstname = app_data.get('firstName', 'DefaultFirstName')
-    lastname = app_data.get('lastName', 'DefaultLastName')
-    displayname = app_data.get('displayName', '')  # Corrected key
-    shortbio = app_data.get('bio', '')  # Corrected key
-    avatar_link = app_data.get('photo', '')  # Corrected key
-    liveness_link = app_data.get('video', '')
-    public_address = addr  # Assuming addr is defined and available in the scope
-    if not avatar_link:
-        logger.info("No avatar link found. Can't be. Not overwriting with empty data. Skipping.")
+    if not fields['avatar_link']:
+        logger.info("No avatar link found. Not overwriting the citizen record with empty data.")
         return None
-    if result:
+    cur.execute("SELECT id FROM citizen WHERE userid = %s", (userid,))
+    values = (fields['firstname'], fields['lastname'], fields['displayname'], fields['shortbio'], fields['avatar_link'], fields['liveness_link'])
+    if cur.fetchone():
         # Update existing entry; its address is kept (filled in only when empty)
         cur.execute("""UPDATE citizen SET firstname = %s, lastname = %s, displayname = %s, shortbio = %s, avatar_link = %s, liveness_link = %s, public_address = COALESCE(NULLIF(public_address, ''), %s), updated_at = NOW() WHERE userid = %s""",
-                    (firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, userid))
+                    values + (addr, userid))
     else:
-        # Insert new entry
         cur.execute("""INSERT INTO citizen (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())""",
-                    (userid, firstname, lastname, displayname, shortbio, avatar_link, liveness_link, public_address))
-
+                    (userid,) + values + (addr,))
     mark_application_submitted(cur, db, userid)
     logger.info("Application cached successfully")
+
 
 def get_author_name_by_user_id(cur, user_id):
     """
@@ -1027,7 +1069,24 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     if not isinstance(edata, dict):
         logger.warning(f"Application {txid} of user {userid} dropped: its record on IPFS is not an application")
         return
+    fields, named, reason = parse_application(edata)
+    if reason:
+        logger.warning(f"Application {txid} of user {userid} dropped: {reason}")
+        return
     embedded_link = "https://ipfs.marscoin.org/ipfs/" + body
+    # An application's record holds no signature binding it to its address
+    # yet (docs/TRACKER.md), so anyone can publish someone else's. A copy is
+    # recognised by the address the record names, or failing that by its CID
+    # having been used by another address first.
+    if named is not None and named != addr:
+        logger.warning(f"Application {txid} of user {userid} dropped: its record names {named}, not its sender {addr}")
+        return
+    cur.execute("SELECT address FROM feed WHERE tag = 'GP' AND embedded_link = %s AND address <> %s AND blockid IS NOT NULL LIMIT 1",
+                (embedded_link, addr))
+    used = cur.fetchone()
+    if used:
+        logger.warning(f"Application {txid} of user {userid} dropped: its record {body} was used by {used['address']} first")
+        return
     message = "General Application"
     insert_query = """
     INSERT INTO feed (`address`, `userid`, `tag`, `message`, `embedded_link`, `txid`, `blockid`, `mined`, `updated_at`, `created_at`) 
@@ -1039,7 +1098,7 @@ def cache_general_applications(cur, db, addr, head, body, userid, txid, height, 
     seen_before = cur.fetchone() is not None
     cur.execute(insert_query, (addr, userid, head, message, embedded_link, txid, height, blockdate))
     logger.info("Successfully cached application for user: %s", userid)
-    update_or_insert_applicant(cur, db, addr, edata, userid)
+    update_or_insert_applicant(cur, db, addr, fields, userid)
     if not seen_before:
         update_population_count(cur, db, height, head)
     mark_application_processed(cur, db, userid)
@@ -1789,15 +1848,16 @@ def process_block_transactions(db, cur, block_hash, height, mined):
     are limited (IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK); records
     over that budget wait in chain_record_queue.
     """
+    global _block_documents
     transactions = [get_tx_details(tx) for tx in get_txs(block_hash)]
-    _documents.clear()
+    _block_documents = {}
     try:
         with fetch_budget(IPFS_FETCHES_PER_BLOCK, IPFS_SECONDS_PER_BLOCK, IPFS_MOVE_FETCHES_PER_BLOCK):
             prefetch_documents(cur, transactions)
             for transaction in transactions:
                 process_transaction(cur, db, transaction, height, mined, block_hash)
     finally:
-        _documents.clear()
+        _block_documents = None
     cur.execute("SAVEPOINT tracker_settle")
     try:
         settle_move_requests(cur, db, height, mined)
@@ -2003,10 +2063,8 @@ def drain_record_queue(cur, db, fetches=None, seconds=None):
         (utc_now(), max(fetches, 1) * 2),
     )
     rows = cur.fetchall()
-    _documents.clear()
     with fetch_budget(fetches, seconds, fetches):
         for row in rows:
-            _documents.clear()
             try:
                 process_queued_record(cur, db, row)
             except IpfsDeferred:

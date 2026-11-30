@@ -471,7 +471,7 @@ class CivicAddressOnly(TrackerTestCase):
 class Applications(TrackerTestCase):
     def application(self, cid='QmApplication', **data):
         self.ipfs[cid] = {'data': dict({'firstName': 'Ada', 'lastName': 'Vance', 'displayName': 'ada', 'bio': 'Hi',
-                                        'photo': 'https://ipfs.marscoin.org/ipfs/QmPhoto', 'video': 'QmVideo'}, **data)}
+                                        'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'video': 'QmVideoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, **data)}
         return f'GP_{cid}'
 
     def test_an_application_from_the_civic_address_is_accepted(self):
@@ -514,6 +514,80 @@ class Applications(TrackerTestCase):
         self.record(self.application(), A('ada'))
         self.assertEqual(self.db.one('SELECT public_address FROM citizen WHERE userid = ?', (ada,))['public_address'], A('ada'))
 
+    PHOTO = 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    VIDEO_CID = 'QmVideoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    def citizen_row(self, userid):
+        return self.db.one('SELECT firstname, lastname, avatar_link, liveness_link FROM citizen WHERE userid = ?', (userid,))
+
+    def test_someone_elses_application_record_is_not_credited_to_a_copier(self):
+        # Review M1: the record holds no signature binding it to its address,
+        # so anyone could publish GP_<victim's CID> and wear the victim's name
+        # and photo.
+        victim = self.user(A('victim'))
+        mallory = self.user(A('mallory'))
+        self.db.conn.execute('UPDATE profile SET general_public = 0 WHERE userid = ?', (mallory,))
+        self.db.conn.commit()
+        record = self.application(cid='QmVictimApp', firstName='Valentina', lastName='Tereshkova')
+        self.record(record, A('victim'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(record, A('mallory'))
+        self.assertIn('used by ' + A('victim') + ' first', ' '.join(logs.output))
+        self.assertEqual(self.feed('GP', userid=mallory), [])
+        self.assertEqual(self.citizen_row(mallory)['lastname'], f'Last{mallory}')
+        self.assertEqual(self.profile(mallory)['general_public'], 0)
+        self.assertEqual(self.citizen_row(victim)['lastname'], 'Tereshkova')
+
+    def test_a_record_naming_another_address_is_not_credited_even_first(self):
+        mallory = self.user(A('mallory'))
+        with self.assertLogs(tracker.logger, 'WARNING') as logs:
+            self.record(self.application(cid='QmVictimApp', civic=A('victim')), A('mallory'))
+        self.assertIn('names ' + A('victim'), ' '.join(logs.output))
+        self.assertEqual(self.feed('GP', userid=mallory), [])
+
+    def test_the_same_account_may_publish_its_record_again(self):
+        ada = self.user(A('ada'))
+        self.record(self.application(civic=A('ada')), A('ada'))
+        self.record(self.application(civic=A('ada')), A('ada'))
+        self.assertEqual(len(self.feed('GP', userid=ada)), 2)
+
+    def test_photo_and_video_must_be_links_to_the_republics_ipfs_gateway(self):
+        ada = self.user(A('ada'))
+        for photo, video in (('javascript:alert(document.domain)', ''), (self.PHOTO, 'javascript:alert(1)'),
+                             ('https://evil.example/ipfs/' + self.VIDEO_CID, ''), (self.PHOTO, 'https://ipfs.marscoin.org/ipfs/../x'),
+                             (['not', 'text'], '')):
+            with self.assertLogs(tracker.logger, 'WARNING') as logs:
+                self.record(self.application(photo=photo, video=video), A('ada'))
+            self.assertIn('is not a link to https://ipfs.marscoin.org/ipfs/<CID>', ' '.join(logs.output))
+        self.assertEqual(self.feed('GP'), [])
+        self.assertEqual(self.citizen_row(ada)['avatar_link'], None)
+
+    def test_a_bare_cid_is_stored_as_a_gateway_link(self):
+        ada = self.user(A('ada'))
+        self.record(self.application(), A('ada'))
+        self.assertEqual(self.citizen_row(ada)['liveness_link'], 'https://ipfs.marscoin.org/ipfs/' + self.VIDEO_CID)
+
+    def test_names_must_be_text_and_are_stored_without_html_within_their_length(self):
+        ada = self.user(A('ada'))
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record(self.application(firstName={'x': 1}), A('ada'))
+        self.assertEqual(self.feed('GP'), [])
+        self.record(self.application(firstName='<b>Ada</b>' + 'a' * 300, bio='<script>x</script>Hi'), A('ada'))
+        row = self.db.one('SELECT firstname, shortbio FROM citizen WHERE userid = ?', (ada,))
+        self.assertEqual((row['firstname'][:4], len(row['firstname']), row['shortbio']), ('Adaa', 100, 'xHi'))
+
+    def test_the_websites_application_format_is_read_too(self):
+        ada = self.user(A('ada'))
+        self.ipfs['QmWebApp'] = {'firstname': 'Ada', 'lastname': 'Vance', 'displayname': 'ada', 'shortbio': 'Hi',
+                                 'avatar_link': self.PHOTO, 'liveness_link': 'https://ipfs.marscoin.org/ipfs/' + self.VIDEO_CID,
+                                 'address': A('ada'), 'timestamp': '2026-11-30T12:00:00Z'}
+        self.record('GP_QmWebApp', A('ada'))
+        self.assertEqual(self.citizen_row(ada)['lastname'], 'Vance')
+        self.assertEqual(self.citizen_row(ada)['avatar_link'], self.PHOTO)
+        self.ipfs['QmWebCopy'] = dict(self.ipfs['QmWebApp'], address=A('victim'))
+        with self.assertLogs(tracker.logger, 'WARNING'):
+            self.record('GP_QmWebCopy', A('ada'))
+        self.assertEqual(len(self.feed('GP')), 1)
 
 class Proposals(TrackerTestCase):
     CID = 'Qmaow2cUCwQoYmKM37cgXLCFAtJFXz7h2xSrKCQDt6nrxw'

@@ -87,3 +87,26 @@ To recover (F and H are the heights from the log line):
    DELETE FROM feed_log WHERE block > F;
    ```
    No restart is needed: the tracker checks again every 5 minutes and logs `Processing resumed ...`. It then reads F+1 onwards; queued records from lost blocks are marked `dropped`.
+
+## Applications (GP) and the address binding planned for round 2
+
+**Now.** An application record (`GP_<cid>`) counts only when sent from the account's current civic address, and its document must be an application: names are text (stored without HTML, cut to the citizen table's lengths), and the photo and video are links to `https://ipfs.marscoin.org/ipfs/<CID>` (a bare CID is read as one). Anything else is dropped. The document is not signed, so anyone can publish someone else's application record from their own address. The tracker drops such a copy when:
+
+- the document names an address (`data.civic` from the app, `address` from the website) other than the sender's; or
+- the same record (the same CID) was already used on the chain by another address. The first use wins.
+
+That leaves one gap: an old record that names no address, copied before its owner publishes it. And nothing stops anyone from writing a new record that points to another person's photo and video, which are public IPFS links. To list accounts that share a photo or video:
+
+```sql
+SELECT avatar_link, GROUP_CONCAT(userid) FROM citizen WHERE avatar_link LIKE 'https://ipfs.marscoin.org/ipfs/%' GROUP BY avatar_link HAVING COUNT(*) > 1;
+SELECT liveness_link, GROUP_CONCAT(userid) FROM citizen WHERE liveness_link LIKE 'https://ipfs.marscoin.org/ipfs/%' GROUP BY liveness_link HAVING COUNT(*) > 1;
+```
+
+**Round 2: a signed application.** The applicant's civic key signs the record, so that it cannot be worn by another address.
+
+- The document gains `"version": 2`, `"address"` (the civic address), `"t"` (Unix time) and `"sig"`: a Bitcoin-style message signature by `address` over
+  `Martian Republic application: <address> at <t>: <sha256>`, where `<sha256>` is the hex SHA-256 of the canonical JSON (keys sorted, no spaces, UTF-8) of the application's fields (first name, last name, display name, bio, photo, video).
+- The tracker verifies it with `message_signature.verify_message` (as for move requests) and requires `address` to be the sender. A version 2 record that fails is dropped.
+- Version 1 records (unsigned) keep counting under today's rules, for applicants who published before. Once the app and the website have published version 2 for a while, unsigned records from accounts created after an announced date stop counting.
+- Work needed: the app (`blue_modules/citizenship-publication.js`, `prepareCitizenshipPublication`: sign with the civic key before pinning), the website (`resources/views/citizen/join.blade.php`: the same, with the unlocked wallet key), and the tracker (`parse_application`, plus tests with real signatures, as `scripts/tests/test_civic_moves.py` makes them).
+- Optional, same round: ask the liveness video to show the applicant's civic address, so that a video cannot be reused by another account.

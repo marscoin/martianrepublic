@@ -50,13 +50,15 @@
                         <i class="fa fa-file-lines" style="margin-right: 4px;"></i> Data Set
                     </a>
                     @endif
-                    @if($citcache->avatar_link)
-                    <a href="{{ $citcache->avatar_link }}" target="_blank" style="font-family: 'JetBrains Mono', monospace; font-size: 9px; padding: 4px 8px; background: var(--mr-surface, #12121e); border: 1px solid var(--mr-border); border-radius: 4px; text-decoration: none;">
+                    @php($photoLink = \App\Includes\AppHelper::ipfsLink($citcache->avatar_link))
+                    @php($videoLink = \App\Includes\AppHelper::ipfsLink($citcache->liveness_link))
+                    @if($photoLink)
+                    <a href="{{ $photoLink }}" target="_blank" rel="noopener noreferrer" style="font-family: 'JetBrains Mono', monospace; font-size: 9px; padding: 4px 8px; background: var(--mr-surface, #12121e); border: 1px solid var(--mr-border); border-radius: 4px; text-decoration: none;">
                         <i class="fa fa-image" style="margin-right: 4px;"></i> Photo
                     </a>
                     @endif
-                    @if($citcache->liveness_link)
-                    <a href="{{ $citcache->liveness_link }}" target="_blank" style="font-family: 'JetBrains Mono', monospace; font-size: 9px; padding: 4px 8px; background: var(--mr-surface, #12121e); border: 1px solid var(--mr-border); border-radius: 4px; text-decoration: none;">
+                    @if($videoLink)
+                    <a href="{{ $videoLink }}" target="_blank" rel="noopener noreferrer" style="font-family: 'JetBrains Mono', monospace; font-size: 9px; padding: 4px 8px; background: var(--mr-surface, #12121e); border: 1px solid var(--mr-border); border-radius: 4px; text-decoration: none;">
                         <i class="fa fa-video" style="margin-right: 4px;"></i> Liveness
                     </a>
                     @endif

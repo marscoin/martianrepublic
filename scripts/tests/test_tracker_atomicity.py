@@ -109,7 +109,7 @@ class ProcessingByHand(FailureTestCase):
     def test_processing_a_block_again_counts_nothing_twice(self):
         ada = self.user(A('ada'))
         author = self.user(A('author'), citizen=True, ct_block=10)
-        self.ipfs['QmApp'] = {'data': {'firstName': 'Ada', 'lastName': 'Vance', 'photo': 'https://ipfs.marscoin.org/ipfs/QmPhoto'}}
+        self.ipfs['QmApp'] = {'data': {'firstName': 'Ada', 'lastName': 'Vance', 'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}
         self.ipfs[PROPOSAL_CID] = {'data': {'title': 'Water', 'description': 'Text', 'category': 'poll'}}
         self.send('GP_QmApp', A('ada'))
         self.send(f'PR_{PROPOSAL_CID}', A('author'))

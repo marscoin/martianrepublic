@@ -198,7 +198,7 @@ class UnreadableDocuments(FailureTestCase):
 class Applications(FailureTestCase):
     def application(self):
         self.ipfs['QmApp'] = {'data': {'firstName': 'Ada', 'lastName': 'Vance', 'displayName': 'ada', 'bio': 'Hi',
-                                       'photo': 'https://ipfs.marscoin.org/ipfs/QmPhoto', 'video': 'https://ipfs.marscoin.org/ipfs/QmVideo'}}
+                                       'photo': 'https://ipfs.marscoin.org/ipfs/QmPhotoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'video': 'https://ipfs.marscoin.org/ipfs/QmVideoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}
 
     def applicant(self):
         ada = self.user(A('ada'))

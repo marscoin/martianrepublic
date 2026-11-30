@@ -285,6 +285,18 @@ class AppHelper
     }
 
     /**
+     * The Republic's IPFS gateway link for a stored photo or video link, or
+     * null when it is anything else (another host, a javascript: URL). Use
+     * it wherever such a link is rendered as an href.
+     */
+    public static function ipfsLink(?string $link): ?string
+    {
+        $cid = $link === null ? null : self::cidFromLink($link);
+
+        return $cid === null ? null : 'https://ipfs.marscoin.org/ipfs/'.$cid;
+    }
+
+    /**
      * Validate an IPFS CID format (CIDv0 starting with 'Qm' or CIDv1 starting with 'b').
      */
     public static function isValidCID(string $cid): bool
