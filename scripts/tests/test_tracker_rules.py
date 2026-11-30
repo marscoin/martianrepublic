@@ -71,7 +71,19 @@ CREATE TABLE proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, t
     screening_ends_at TEXT, voting_ends_at TEXT, timelock_ends_at TEXT, sunset_at TEXT);
 CREATE TABLE forum_threads (id INTEGER PRIMARY KEY AUTOINCREMENT, category_id INTEGER, author_id INTEGER, title TEXT,
     proposal_id INTEGER, created_at TEXT, updated_at TEXT);
+CREATE TABLE votes (id INTEGER PRIMARY KEY AUTOINCREMENT, vote TEXT, proposal_id INTEGER, txid TEXT, ballot_txid TEXT,
+    ballot_vout INTEGER, mined TEXT, block INTEGER, created_at TEXT, UNIQUE (vote, txid));
+CREATE TABLE ballot_credits (id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER, join_txid TEXT, address TEXT,
+    user_id INTEGER, created_at TEXT, UNIQUE (proposal_id, address), UNIQUE (proposal_id, user_id));
 """
+
+
+DATETIME_TEXT = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$')
+
+
+def from_sqlite(value):
+    """Datetimes come back as datetime objects, as pymysql returns them."""
+    return datetime.fromisoformat(value) if isinstance(value, str) and DATETIME_TEXT.match(value) else value
 
 
 def mysql_to_sqlite(query):
@@ -100,7 +112,7 @@ class Database:
     def execute(self, query, params=()):
         params = tuple(p.isoformat(sep=' ') if isinstance(p, datetime) else p for p in (params or ()))
         result = self.conn.execute(mysql_to_sqlite(query), params)
-        self.rows = [dict(row) for row in result.fetchall()] if result.description else []
+        self.rows = [{key: from_sqlite(row[key]) for key in row.keys()} for row in result.fetchall()] if result.description else []
         self.rowcount = result.rowcount
         self.lastrowid = result.lastrowid
 

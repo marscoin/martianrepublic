@@ -57,8 +57,9 @@ class Chain:
         return self.txs[txid]
 
 
-CITIZENS = {'Malice', 'Mbob', 'Mcarol', 'Mdave', 'Merin', 'Mfrank'}
-is_citizen = CITIZENS.__contains__
+# Each citizen's current civic address, and their user id.
+CIVIC = {'Malice': 1, 'Mbob': 2, 'Mcarol': 3, 'Mdave': 4, 'Merin': 5, 'Mfrank': 6}
+citizen_of = CIVIC.get
 
 
 class VoteRules(unittest.TestCase):
@@ -66,14 +67,15 @@ class VoteRules(unittest.TestCase):
         self.chain = Chain()
 
     def examine(self, tx):
-        return rules.examine_vote(tx, self.chain.get, is_citizen)
+        return rules.examine_vote(tx, self.chain.get, citizen_of)
 
     def test_a_vote_from_a_citizen_issuance_is_accepted(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         ballot, reason = self.examine(self.chain.vote(join, 1))
         self.assertIsNone(reason)
         self.assertEqual(ballot['ballot_txid'], join)
-        self.assertEqual(sorted(ballot['citizens']), ['Malice', 'Mbob', 'Mcarol'])
+        self.assertEqual(ballot['citizens'], [1, 2, 3])
+        self.assertEqual(ballot['addresses'], ['Malice', 'Mbob', 'Mcarol'])
 
     def test_a_bare_data_transaction_is_not_a_vote(self):
         # What anyone could publish: a data output funded by an ordinary coin.
@@ -93,7 +95,16 @@ class VoteRules(unittest.TestCase):
 
     def test_an_issuance_with_an_outsider_issues_no_ballots(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mallory'])
-        self.assertIn('not a citizen', self.examine(self.chain.vote(join, 0))[1])
+        self.assertIn("not a citizen's current civic address", self.examine(self.chain.vote(join, 0))[1])
+
+    def test_inputs_are_counted_per_citizen_not_per_address(self):
+        # Two addresses of one person (say a civic and a web-wallet address
+        # that both resolved to them) do not make two participants.
+        same_person = {'Malice': 1, 'Malice-web': 1, 'Mbob': 2}.get
+        join = self.chain.issuance(['Malice', 'Malice-web', 'Mbob'])
+        ballot, reason = rules.examine_vote(self.chain.vote(join, 0), self.chain.get, same_person)
+        self.assertIsNone(ballot)
+        self.assertIn('same citizen more than once', reason)
 
     def test_an_issuance_needs_three_distinct_participants(self):
         self.assertIn('fewer than 3', self.examine(self.chain.vote(self.chain.issuance(['Malice', 'Mbob']), 0))[1])
@@ -131,82 +142,37 @@ class VoteRules(unittest.TestCase):
         self.assertFalse(rules.voting_open(150, 100, None))
 
     def test_a_citizen_is_credited_once_per_proposal(self):
-        self.assertEqual(rules.issuance_allowance(['Malice', 'Mbob', 'Mcarol'], []), ['Malice', 'Mbob', 'Mcarol'])
-        self.assertEqual(rules.issuance_allowance(['Malice', 'Mdave', 'Merin'], ['Malice', 'Mbob', 'Mcarol']), ['Mdave', 'Merin'])
-        self.assertEqual(rules.issuance_allowance(['Malice', 'Mbob', 'Mcarol'], ['Malice', 'Mbob', 'Mcarol']), [])
+        self.assertEqual(rules.issuance_allowance([1, 2, 3], []), [1, 2, 3])
+        self.assertEqual(rules.issuance_allowance([1, 4, 5], {1, 2, 3}), [4, 5])
+        self.assertEqual(rules.issuance_allowance([1, 2, 3], {1, 2, 3}), [])
 
 
-class FakeDatabase:
-    """Just enough of the tracker's tables to exercise cache_vote."""
-
-    def __init__(self, chain, opens, closes):
-        self.chain = chain
-        self.proposal = {'id': 14, 'screening_ends_at': opens, 'voting_ends_at': closes}
-        self.votes = []
-        self.credits = []
-        self.retired = set()
-        self.result = None
-        self.commits = 0
-
-    def cursor(self):
-        return self
-
-    def commit(self):
-        self.commits += 1
-
-    def rollback(self):
-        pass
-
-    def execute(self, query, params=()):
-        q = ' '.join(query.split())
-        if q.startswith('SELECT id, screening_ends_at'):
-            self.result = [self.proposal] if params[0] == CID else []
-        elif q.startswith('SELECT 1 FROM votes WHERE txid'):
-            self.result = [1 for v in self.votes if v['txid'] == params[0]]
-        elif q.startswith(('SELECT 1 FROM retired_addresses', 'SELECT 1 FROM civic_moves', 'SELECT 1 FROM civic_wallet_migrations')):
-            self.result = [1] if params[0] in self.retired else []
-        elif q.startswith('SELECT userid FROM citizen'):
-            self.result = [{'userid': params[0]}] if params[0] in CITIZENS else []
-        elif q.startswith('SELECT user_id FROM'):
-            self.result = []
-        elif q.startswith("SELECT 1 FROM feed WHERE tag = 'CT'"):
-            self.result = [1]
-        elif q.startswith('SELECT address, join_txid FROM ballot_credits'):
-            self.result = [dict(c) for c in self.credits if c['proposal_id'] == params[0]]
-        elif q.startswith('INSERT IGNORE INTO ballot_credits'):
-            if not any(c['proposal_id'] == params[0] and c['address'] == params[2] for c in self.credits):
-                self.credits.append({'proposal_id': params[0], 'join_txid': params[1], 'address': params[2]})
-        elif q.startswith('SELECT COUNT(*) AS n FROM ballot_credits'):
-            self.result = [{'n': sum(1 for c in self.credits if c['proposal_id'] == params[0] and c['join_txid'] == params[1])}]
-        elif q.startswith('SELECT COUNT(*) AS n FROM votes'):
-            self.result = [{'n': sum(1 for v in self.votes if v['proposal_id'] == params[0] and v['ballot_txid'] == params[1])}]
-        elif q.startswith('INSERT INTO votes'):
-            self.votes.append({'vote': params[0], 'proposal_id': params[1], 'txid': params[2], 'ballot_txid': params[5]})
-        else:
-            raise AssertionError(f'unexpected query: {q}')
-
-    def fetchone(self):
-        return self.result[0] if self.result else None
-
-    def fetchall(self):
-        return list(self.result or [])
-
-
-try:
-    import track_blockchain as tracker
-except Exception as error:  # dependencies of the tracker are not installed
-    tracker = None
-    IMPORT_ERROR = error
+sys.path.insert(0, os.path.dirname(__file__))
+from test_tracker_rules import TrackerTestCase, tracker  # noqa: E402
 
 
 @unittest.skipIf(tracker is None, 'tracker dependencies not installed')
-class TrackerCounting(unittest.TestCase):
+class TrackerCounting(TrackerTestCase):
+    """cache_vote over the tracker's own SQL (see test_tracker_rules)."""
+
     def setUp(self):
+        super().setUp()
         self.chain = Chain()
-        # The website stores the window in UTC; block times arrive as local time.
-        self.db = FakeDatabase(self.chain, datetime(2026, 11, 13, 0, 0), datetime(2026, 11, 27, 0, 0))
         tracker.get_tx_details = self.chain.get
+        # The website stores the window in UTC; block times arrive as local time.
+        self.db.insert('proposals', id=14, user_id=99, title='A proposal', ipfs_hash=f'https://ipfs.marscoin.org/ipfs/{CID}',
+                       mined='2026-11-10 00:00:00', screening_ends_at='2026-11-13 00:00:00', voting_ends_at='2026-11-27 00:00:00')
         self.during = datetime.fromtimestamp(datetime(2026, 11, 20, 12, 0).timestamp())
+        for address in CIVIC:
+            self.user(address, citizen=True, ct_block=10)
+
+    @property
+    def votes(self):
+        return self.db.all('SELECT * FROM votes ORDER BY id')
+
+    @property
+    def credits(self):
+        return self.db.all('SELECT * FROM ballot_credits ORDER BY id')
 
     def count(self, vote_tx, when=None, tag='PRY', cid=CID):
         tracker.cache_vote(self.db, self.db, tag, cid, vote_tx, 3600000, when or self.during)
@@ -215,8 +181,8 @@ class TrackerCounting(unittest.TestCase):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         for index, tag in enumerate(['PRY', 'PRN', 'PRA']):
             self.count(self.chain.vote(join, index, tag), tag=tag)
-        self.assertEqual([v['vote'] for v in self.db.votes], ['Y', 'N', 'A'])
-        self.assertEqual(len(self.db.credits), 3)
+        self.assertEqual([v['vote'] for v in self.votes], ['Y', 'N', 'A'])
+        self.assertEqual(len(self.credits), 3)
 
     def test_ignores_stuffed_votes(self):
         coin = self.chain.funding('Mallory', 0.1)
@@ -224,24 +190,24 @@ class TrackerCounting(unittest.TestCase):
         for _ in range(5):
             txid = self.chain.add([{'txid': coin, 'vout': 0}], [{'value': 0, 'scriptPubKey': {'asm': f'OP_RETURN {data}'}}])
             self.count(self.chain.get(txid))
-        self.assertEqual(self.db.votes, [])
+        self.assertEqual(self.votes, [])
 
     def test_ignores_votes_outside_the_voting_window(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         self.count(self.chain.vote(join, 0), when=datetime(2026, 11, 12, 12, 0))
         self.count(self.chain.vote(join, 1), when=datetime(2026, 11, 28, 12, 0))
-        self.assertEqual(self.db.votes, [])
+        self.assertEqual(self.votes, [])
         self.count(self.chain.vote(join, 2))
-        self.assertEqual(len(self.db.votes), 1)
+        self.assertEqual(len(self.votes), 1)
 
     def test_the_window_is_judged_in_utc_whatever_the_server_timezone(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         from datetime import timezone
         opening = datetime(2026, 11, 13, 0, 0, tzinfo=timezone.utc).timestamp()
         self.count(self.chain.vote(join, 0), when=datetime.fromtimestamp(opening - 60))
-        self.assertEqual(len(self.db.votes), 0)
+        self.assertEqual(len(self.votes), 0)
         self.count(self.chain.vote(join, 1), when=datetime.fromtimestamp(opening + 60))
-        self.assertEqual(len(self.db.votes), 1)
+        self.assertEqual(len(self.votes), 1)
 
     def test_a_citizen_in_two_issuances_gains_no_extra_vote(self):
         first = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
@@ -251,8 +217,9 @@ class TrackerCounting(unittest.TestCase):
         for index in range(3):
             self.count(self.chain.vote(second, index))
         # Five citizens took part, so five votes count, not six.
-        self.assertEqual(len(self.db.votes), 5)
-        self.assertEqual(sorted(c['address'] for c in self.db.credits), ['Malice', 'Mbob', 'Mcarol', 'Mdave', 'Merin'])
+        self.assertEqual(len(self.votes), 5)
+        self.assertEqual(sorted(c['address'] for c in self.credits), ['Malice', 'Mbob', 'Mcarol', 'Mdave', 'Merin'])
+        self.assertEqual(sorted(c['user_id'] for c in self.credits), [1, 2, 3, 4, 5])
 
     def test_an_issuance_of_already_counted_citizens_adds_nothing(self):
         first = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
@@ -260,33 +227,80 @@ class TrackerCounting(unittest.TestCase):
         for index in range(3):
             self.count(self.chain.vote(first, index))
             self.count(self.chain.vote(again, index))
-        self.assertEqual(len(self.db.votes), 3)
+        self.assertEqual(len(self.votes), 3)
 
     def test_an_extra_ballot_sized_output_cannot_add_a_vote(self):
         # A participant whose change happens to be exactly 0.1 MARS.
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'], extra_outputs=[self.chain.pay('Malice', 0.1)])
         for index in range(4):
             self.count(self.chain.vote(join, index))
-        self.assertEqual(len(self.db.votes), 3)
+        self.assertEqual(len(self.votes), 3)
 
     def test_a_retired_citizen_address_cannot_fund_a_ballot_issuance(self):
-        self.db.retired.add('Mcarol')
+        self.db.insert('retired_addresses', address='Mcarol', user_id=3)
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         self.count(self.chain.vote(join, 0))
-        self.assertEqual(self.db.votes, [])
+        self.assertEqual(self.votes, [])
 
     def test_processing_a_block_twice_counts_its_votes_once(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         vote = self.chain.vote(join, 0)
         self.count(vote)
         self.count(vote)
-        self.assertEqual(len(self.db.votes), 1)
+        self.assertEqual(len(self.votes), 1)
 
     def test_unknown_or_malformed_proposal_references_are_ignored(self):
         join = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
         self.count(self.chain.vote(join, 0, cid='%'), cid='%')
         self.count(self.chain.vote(join, 1, cid='QmUnknown'), cid='QmUnknown')
-        self.assertEqual(self.db.votes, [])
+        self.assertEqual(self.votes, [])
+
+    def test_one_citizen_with_web_wallets_cannot_fill_an_issuance(self):
+        # Review C1: a civic address plus two web-wallet addresses of the same
+        # person used to satisfy MIN_VOTERS and yield three votes.
+        self.user('Mzed', citizen=True, ct_block=10, hd=('Mzed-web1', 'Mzed-web2'))
+        join = self.chain.issuance(['Mzed', 'Mzed-web1', 'Mzed-web2'])
+        for index in range(3):
+            self.count(self.chain.vote(join, index))
+        self.assertEqual(self.votes, [])
+        self.assertEqual(self.credits, [])
+
+    def test_web_wallets_of_citizens_cannot_fund_an_issuance(self):
+        alice_web = 'Malice-web'
+        self.db.insert('hd_wallet', user_id=1, public_addr=alice_web)
+        join = self.chain.issuance([alice_web, 'Mbob', 'Mcarol'])
+        self.count(self.chain.vote(join, 0))
+        self.assertEqual(self.votes, [])
+
+    def test_a_citizen_who_moved_is_credited_once_across_old_and_new_addresses(self):
+        # Credits are kept per person: alice credited through one issuance
+        # gains nothing through a second one from another address of hers.
+        first = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        for index in range(3):
+            self.count(self.chain.vote(first, index))
+        self.db.conn.execute("UPDATE civic_wallet SET public_addr = 'Malice-new' WHERE user_id = 1")
+        self.db.conn.commit()
+        second = self.chain.issuance(['Malice-new', 'Mdave', 'Merin'])
+        for index in range(3):
+            self.count(self.chain.vote(second, index))
+        self.assertEqual(len(self.votes), 5)
+        self.assertEqual(sorted(c['user_id'] for c in self.credits), [1, 2, 3, 4, 5])
+
+    def test_credits_recorded_by_address_before_the_change_still_count_for_their_person(self):
+        # A ballot_credits row from before user ids were kept.
+        old = self.chain.issuance(['Malice', 'Mbob', 'Mcarol'])
+        for address in ('Malice', 'Mbob', 'Mcarol'):
+            self.db.insert('ballot_credits', proposal_id=14, join_txid=old, address=address)
+        again = self.chain.issuance(['Malice', 'Mdave', 'Merin'])
+        for index in range(3):
+            self.count(self.chain.vote(again, index))
+        self.assertEqual(len(self.votes), 2)
+
+    def test_an_address_that_is_not_a_citizens_civic_address_issues_no_ballots(self):
+        self.user('Mstranger')  # an account, but no citizenship
+        join = self.chain.issuance(['Malice', 'Mbob', 'Mstranger'])
+        self.count(self.chain.vote(join, 0))
+        self.assertEqual(self.votes, [])
 
     def test_lifecycle_for_a_proposal_first_seen_on_chain(self):
         mined = datetime.fromtimestamp(datetime(2026, 11, 10, 0, 0, tzinfo=__import__('datetime').timezone.utc).timestamp())

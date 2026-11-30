@@ -488,13 +488,39 @@ def find_proposal_id_by_ipfs(cur, ipfs_hash):
     return proposal['id'] if proposal else None
 
 
-def is_citizen_address(cur, address):
-    """True when the address belongs to a user with confirmed citizenship."""
-    userid = get_user_by_address(cur, address)
-    if userid is None:
-        return False
+def voting_citizen(cur, address):
+    """
+    The user id of the citizen whose current civic address this is, or None.
+
+    Only a citizen's current civic address can fund a ballot issuance: their
+    web-wallet and older addresses act for the same person, so accepting them
+    would let one citizen fill an issuance, and its ballots, alone.
+    """
+    if not address or is_retired_address(cur, address):
+        return None
+    cur.execute("SELECT user_id FROM civic_wallet WHERE public_addr = %s", (address,))
+    owners = {row['user_id'] for row in cur.fetchall() if row['user_id'] is not None}
+    if len(owners) != 1:
+        return None
+    userid = owners.pop()
     cur.execute("SELECT 1 FROM feed WHERE tag = 'CT' AND userid = %s LIMIT 1", (userid,))
-    return cur.fetchone() is not None
+    return userid if cur.fetchone() is not None else None
+
+
+def credited_citizens(cur, proposal_id):
+    """
+    (user ids credited on a proposal, ballot issuances that credited them).
+    Rows from before credits were kept per person name only an address; they
+    count for the account that address belongs to.
+    """
+    cur.execute("SELECT user_id, address, join_txid FROM ballot_credits WHERE proposal_id = %s", (proposal_id,))
+    citizens, issuances = set(), set()
+    for row in list(cur.fetchall()):
+        issuances.add(row['join_txid'])
+        userid = row['user_id'] if row['user_id'] is not None else find_user_by_address(cur, row['address'])
+        if userid is not None:
+            citizens.add(userid)
+    return citizens, issuances
 
 
 def utc_timestamp(value):
@@ -541,21 +567,21 @@ def cache_vote(cur, db, head, body, transaction, height, mined):
         logger.warning(f"Vote {txid} not counted: voting on proposal {proposal_id} was not open at block {height}")
         return
 
-    ballot, reason = vote_validation.examine_vote(transaction, get_tx_details, lambda address: is_citizen_address(cur, address))
+    ballot, reason = vote_validation.examine_vote(transaction, get_tx_details, lambda address: voting_citizen(cur, address))
     if ballot is None:
         logger.warning(f"Vote {txid} not counted: {reason}")
         return
 
     try:
         # Credit this issuance's citizens to the proposal the first time one of
-        # its ballots is used; the unique key keeps a citizen credited once.
-        cur.execute("SELECT address, join_txid FROM ballot_credits WHERE proposal_id = %s", (proposal_id,))
-        credits = cur.fetchall()
-        if not any(row['join_txid'] == ballot['ballot_txid'] for row in credits):
-            for address in vote_validation.issuance_allowance(ballot['citizens'], [row['address'] for row in credits]):
+        # its ballots is used; the unique keys keep a citizen credited once.
+        credited, issuances = credited_citizens(cur, proposal_id)
+        if ballot['ballot_txid'] not in issuances:
+            address_of = dict(zip(ballot['citizens'], ballot['addresses']))
+            for userid in vote_validation.issuance_allowance(ballot['citizens'], credited):
                 cur.execute(
-                    "INSERT IGNORE INTO ballot_credits (proposal_id, join_txid, address, created_at) VALUES (%s, %s, %s, NOW())",
-                    (proposal_id, ballot['ballot_txid'], address),
+                    "INSERT IGNORE INTO ballot_credits (proposal_id, join_txid, address, user_id, created_at) VALUES (%s, %s, %s, %s, NOW())",
+                    (proposal_id, ballot['ballot_txid'], address_of[userid], userid),
                 )
         cur.execute("SELECT COUNT(*) AS n FROM ballot_credits WHERE proposal_id = %s AND join_txid = %s", (proposal_id, ballot['ballot_txid']))
         allowance = cur.fetchone()['n']
