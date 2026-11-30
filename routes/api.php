@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\CivicMoveApiController;
+use App\Http\Controllers\Api\ClaimsNoticeApiController;
 use App\Http\Controllers\Api\CongressApiController;
 use App\Http\Controllers\Api\OrganizationApiController;
 use App\Http\Controllers\Api\WelcomeGrantApiController;
@@ -63,6 +64,10 @@ Route::get('/grant/status', [WelcomeGrantApiController::class, 'status'])->middl
 // only once confirmed from the link mailed to the account (web routes).
 Route::post('/civic/move', [CivicMoveApiController::class, 'store'])->middleware(['auth:sanctum', 'throttle:civic-move'])->name('api_civic_move');
 Route::get('/civic/move/{ref}', [CivicMoveApiController::class, 'status'])->middleware('throttle:civic-move-status')->name('api_civic_move_status');
+
+// Claims notice for wallets emptied in the November 2026 theft (public, off by
+// default). Opened and closed with `php artisan claims:notice`.
+Route::get('/claims/notice', ClaimsNoticeApiController::class)->middleware('throttle:claims-notice')->name('api_claims_notice');
 
 // Congress / Governance API (mobile)
 Route::get('/congress/proposals', [CongressApiController::class, 'index'])->name('api_congress_proposals');
