@@ -75,11 +75,11 @@ body {
 
 <div style="background-image: url(/assets/citizen/Mars_Passport_7.png); background-size: 190mm; padding:50px;height: 333px; ">
         <div  style="float:left; ">
-            <span style="font-family: 'Aldrich', sans-serif;font-size:70px; font-weight: 900; margin-top: 20px;"><?=substr($public_address, 0, 9)?></span>
+            <span style="font-family: 'Aldrich', sans-serif;font-size:70px; font-weight: 900; margin-top: 20px;"><?= e(substr($public_address, 0, 9)) ?></span>
             <div style="border-color: red; border-style: solid; padding: 10px; border-radius: 5px;">
                 <strong style="font-family: 'Oswald', sans-serif;">Martian Congressional Republic<br>Public Identifier</strong><br>
-                <span style="font-size: 30px !important; font-family: 'Oswald', sans-serif; font-weight: 900;"><?=$fullname?></span><br> 
-                <span style="font-family: 'Aldrich', sans-serif;font-size: 18px;"><?=$public_address?></span><br>
+                <span style="font-size: 30px !important; font-family: 'Oswald', sans-serif; font-weight: 900;"><?= e($fullname) ?></span><br> 
+                <span style="font-family: 'Aldrich', sans-serif;font-size: 18px;"><?= e($public_address) ?></span><br>
                 <span style="font-family: 'Aldrich', sans-serif;font-size: 12px;"><script>
 
                 var today = new Date();
@@ -104,7 +104,7 @@ body {
 <script type="text/javascript">
 var qr = new QRious({
           element: document.getElementById('qrious'),
-          value: '<?=$public_address?>',
+          value: '<?= e($public_address) ?>',
           size: '100'
         });
 </script>

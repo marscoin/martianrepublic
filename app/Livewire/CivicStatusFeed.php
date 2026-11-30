@@ -22,7 +22,8 @@ class CivicStatusFeed extends Component
             ]);
 
         $this->activities = $activities->map(function ($activity) {
-            $citizenName = $activity->citizenName ?: 'An anonymous user';
+            $citizenName = e($activity->citizenName ?: 'An anonymous user');
+            $link = self::safeLink($activity->embedded_link) ?? '#';
 
             switch ($activity->tag) {
                 case 'ED':
@@ -30,20 +31,20 @@ class CivicStatusFeed extends Component
                         ->where('public_address', $activity->message)
                         ->select(DB::raw("CONCAT(firstname, ' ', lastname) as fullname"))
                         ->first();
-                    $endorsedName = $endorsed ? $endorsed->fullname : 'someone';
-                    $actionWord = "<a href='{$activity->embedded_link}'>endorsed</a>";
+                    $endorsedName = e($endorsed ? $endorsed->fullname : 'someone');
+                    $actionWord = "<a rel='noopener noreferrer' href='{$link}'>endorsed</a>";
                     $activity->displayMessage = "{$citizenName} {$actionWord} {$endorsedName}";
                     break;
                 case 'CT':
-                    $actionWord = "<a href='{$activity->embedded_link}'>became a citizen</a>";
+                    $actionWord = "<a rel='noopener noreferrer' href='{$link}'>became a citizen</a>";
                     $activity->displayMessage = "{$citizenName} {$actionWord}";
                     break;
                 case 'GP':
-                    $actionWord = "<a href='{$activity->embedded_link}'>joined the Republic</a>";
+                    $actionWord = "<a rel='noopener noreferrer' href='{$link}'>joined the Republic</a>";
                     $activity->displayMessage = "{$citizenName} {$actionWord}";
                     break;
                 case 'PR':
-                    $actionWord = "<a href='{$activity->embedded_link}'>submitted a proposal</a>";
+                    $actionWord = "<a rel='noopener noreferrer' href='{$link}'>submitted a proposal</a>";
                     $activity->displayMessage = "{$citizenName} {$actionWord}";
                     break;
             }
@@ -55,5 +56,15 @@ class CivicStatusFeed extends Component
     public function render()
     {
         return view('livewire.civic-status-feed');
+    }
+
+    /** Only links to Marscoin's IPFS gateway, escaped for an attribute; otherwise none. */
+    private static function safeLink(?string $link): ?string
+    {
+        if (! is_string($link) || ! preg_match('~^https://ipfs\.marscoin\.org/ipfs/[A-Za-z0-9]+(/[A-Za-z0-9._-]*)*$~', $link)) {
+            return null;
+        }
+
+        return e($link);
     }
 }

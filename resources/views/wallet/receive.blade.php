@@ -127,7 +127,7 @@ z-index: 1;
 
 <footer class="footer">
   <div class="container">
-    <p class="pull-left">Copyright &copy; 2014-<?=date('Y')?> The Marscoin Foundation, Inc.</p>
+    <p class="pull-left">Copyright &copy; 2014-<?= e(date('Y')) ?> The Marscoin Foundation, Inc.</p>
     <p class="pull-right">Marscoin Wallet v.1.5.120</p>
   </div>
 </footer>

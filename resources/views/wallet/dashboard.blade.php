@@ -633,13 +633,13 @@ function calculateRunningBalanceWithoutFees(jsonData, address) {
                     // Fetch transactions for primary address (civic wallet)
                     // TODO: aggregate from all addresses for full wallet view
                     $.post("/api/getTransactions", {
-                "address": '<?= $public_addr ?>'
+                "address": '<?= e($public_addr) ?>'
             }, function(data) {
                 if (data) {
 
                     
 
-                    var address = '<?= $public_addr ?>';
+                    var address = '<?= e($public_addr) ?>';
                     var transactions = data.txs;
                     transactions.sort((a, b) => a.time - b.time);
     

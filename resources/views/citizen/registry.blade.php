@@ -656,7 +656,7 @@ $.ajaxSetup({
 $("#saveprofilebutton").click(function() {
     pic = $("#photo").attr("src");
     event.preventDefault();
-    $.post("/api/permapinpic", {"type": "profile_pic", "picture": pic, "address": '<?=$public_address?>'} , function(data) {
+    $.post("/api/permapinpic", {"type": "profile_pic", "picture": pic, "address": '<?= e($public_address) ?>'} , function(data) {
         if(data){
             cid = data.Hash;
             $("#pin_message").text("Pinned!").fadeIn().delay(2000).fadeOut("slow");
@@ -678,7 +678,7 @@ $("#lastname").blur(function() {
 $(".cacheme").blur(function() {
     displayname = $("#displayname").val();
     shortbio = $("#shortbio").val();
-    $.post("/api/cacheonboarding", {displayname: displayname, shortbio: shortbio, publicaddress: '<?=$public_address?>'} , function(data) {
+    $.post("/api/cacheonboarding", {displayname: displayname, shortbio: shortbio, publicaddress: '<?= e($public_address) ?>'} , function(data) {
         
     });
 });
@@ -690,7 +690,7 @@ $("#savevideo").click(function() {
     console.log(vid);
     var formData = new FormData()
     formData.append('file', current_blob)
-    formData.append('address', '<?=$public_address?>')
+    formData.append('address', '<?= e($public_address) ?>')
     $.ajax({
         url:"/api/permapinvideo",
         type:"POST",
@@ -756,11 +756,11 @@ $("#publish").click(async (e) => {
     obj.meta.hash = m;
     var jsonString = JSON.stringify(obj);
     $("#publish_progress_message").text("Writing data to IPFS and cache...");
-    const data = await doAjax("/api/permapinjson", {"type": "data", "payload": jsonString, "address": '<?=$public_address?>'});
+    const data = await doAjax("/api/permapinjson", {"type": "data", "payload": jsonString, "address": '<?= e($public_address) ?>'});
     cid = data.Hash;
 
     message = "GP_"+cid;
-    const civicAddr = "<?=$public_address?>".trim();
+    const civicAddr = "<?= e($public_address) ?>".trim();
     const mnemonic = WalletKey.get();
 
     try {
@@ -811,11 +811,11 @@ $("#signedpublishbtn").click(async (e) => {
     obj.meta.hash = m;
     var jsonString = JSON.stringify(obj);
     utcnow = new Date().getTime();
-    const data = await doAjax("/api/permapinjson", {"type": "signedpost_"+utcnow, "payload": jsonString, "address": '<?=$public_address?>'});
+    const data = await doAjax("/api/permapinjson", {"type": "signedpost_"+utcnow, "payload": jsonString, "address": '<?= e($public_address) ?>'});
     cid = data.Hash;
 
     message = "SP_"+cid;
-    const spCivicAddr = "<?=$public_address?>".trim();
+    const spCivicAddr = "<?= e($public_address) ?>".trim();
     const spMnemonic = WalletKey.get();
 
     try {
@@ -918,16 +918,16 @@ $("#confirm-endorse-btn").click(async (e)=>
     var obj = new Object();
     obj.data = {};
     obj.meta = {};
-    obj.data.message = "Citizen <?=$public_address?> herewith endorses " + address + ". May you live long and prosper!";
+    obj.data.message = "Citizen <?= e($public_address) ?> herewith endorses " + address + ". May you live long and prosper!";
     var jsonString = JSON.stringify(obj.data);
     var m = sha256(jsonString);
     obj.meta.hash = m;
     var jsonString = JSON.stringify(obj);
     console.log("Writing data to IPFS and cache...");
-    const data = await doAjax("/api/permapinjson", {"type": "endorsement", "payload": jsonString, "address": '<?=$public_address?>'});
+    const data = await doAjax("/api/permapinjson", {"type": "endorsement", "payload": jsonString, "address": '<?= e($public_address) ?>'});
     cid = data.Hash;
     message = "ED_"+cid;
-    const edCivicAddr = "<?=$public_address?>".trim();
+    const edCivicAddr = "<?= e($public_address) ?>".trim();
     const edMnemonic = WalletKey.get();
 
     try {
@@ -978,7 +978,7 @@ $("#confirm-donate-btn").click(async (e)=>
     id  = e.target.getAttribute("data-donate-id")
     amount  = $('#donate-amount').val();
     console.log("confirming..." + address)
-    const donateCivicAddr = "<?=$public_address?>".trim();
+    const donateCivicAddr = "<?= e($public_address) ?>".trim();
     const donateMnemonic = WalletKey.get();
     try {
         const tx = await MarsWallet.signSend([donateCivicAddr], address, amount, donateMnemonic);

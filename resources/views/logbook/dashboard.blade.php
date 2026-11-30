@@ -875,7 +875,7 @@
             files.forEach(function(file) {
                 formData.append('filenames[]', file);
             });
-            formData.append('address', '<?=$public_address?>')
+            formData.append('address', '<?= e($public_address) ?>')
             formData.append('title', $("#title").val())
             formData.append('entry', simplemde.value())
 
@@ -931,7 +931,7 @@
                     try {
                         cid = publication;
                         message = "LB_"+cid;
-                        const senderAddr = "<?=$public_address?>".trim();
+                        const senderAddr = "<?= e($public_address) ?>".trim();
                         const mnemonic = WalletKey.get().trim();
 
                         const result = await MarsWallet.signCivicAction(senderAddr, mnemonic, message);
@@ -941,7 +941,7 @@
                         $(".modal-message").show();
                         $(".modal-footer").hide();
                         $("#loading").hide();
-                        await doAjax("/api/setfeed", {"type": "LB", "txid": result.txid, message: publication, "embedded_link": "https://ipfs.marscoin.org/ipfs/"+cid, "address": '<?=$public_address?>'});
+                        await doAjax("/api/setfeed", {"type": "LB", "txid": result.txid, message: publication, "embedded_link": "https://ipfs.marscoin.org/ipfs/"+cid, "address": '<?= e($public_address) ?>'});
 
                         // Update the row in-place to show pending state
                         var btn = $(".notarizemeModalBtn[rel='" + publication + "']").closest('td');

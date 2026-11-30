@@ -60,19 +60,19 @@
 
   <a href="javascript:;" class="list-group-item">
       <h3 class="pull-right"><i class="fa fa-thumbs-o-up text-primary"></i></h3>
-      <h4 class="list-group-item-heading"><?=$endorsements?></h4>
+      <h4 class="list-group-item-heading"><?= e($endorsements) ?></h4>
       <p class="list-group-item-text">Endorsements</p>                  
     </a>
 
     <a href="javascript:;" class="list-group-item">
       <h3 class="pull-right"><i class="fa fa-thumbs-o-up text-primary"></i></h3>
-      <h4 class="list-group-item-heading"><?=$endorsed?></h4>
+      <h4 class="list-group-item-heading"><?= e($endorsed) ?></h4>
       <p class="list-group-item-text">Endorsed</p>                  
     </a>
 
   <a href="javascript:;" class="list-group-item">
     <h3 class="pull-right"><i class="fa fa-files-o   text-primary"></i></h3>
-    <h4 class="list-group-item-heading"><?=$proposals?></h4>
+    <h4 class="list-group-item-heading"><?= e($proposals) ?></h4>
     <p class="list-group-item-text">Proposals Initiated</p>
   </a>
 
@@ -84,18 +84,18 @@
 
 <div class="col-md-6 col-sm-7">
 
-<h3><?=$citcache->firstname?> <?=$citcache->lastname?> </h3>
+<h3><?= e($citcache->firstname) ?> <?= e($citcache->lastname) ?> </h3>
 
-<h5 class="text-muted"><?=$citcache->shortbio?> </h5>
-<h5 class="text-muted"><?=$citcache->public_address?> </h5>
+<h5 class="text-muted"><?= e($citcache->shortbio) ?> </h5>
+<h5 class="text-muted"><?= e($citcache->public_address) ?> </h5>
 
   <hr>
   <ul class="icons-list">
     @if($isGP)
-        <li><i class="icon-li fa fa-users"></i> Joined as Member of the Martian Republic on <?=date( 'M, jS, Y', strtotime($mePublic['mined']) )?></li>
+        <li><i class="icon-li fa fa-users"></i> Joined as Member of the Martian Republic on <?= e(date( 'M, jS, Y', strtotime($mePublic['mined']) )) ?></li>
     @endif
     @if(!is_null($meCitizen))
-        <li><i class="icon-li fa fa-drivers-license"></i> Gained Citizenship status on <?=date( 'M, jS, Y', strtotime($meCitizen['mined']) )?></li>
+        <li><i class="icon-li fa fa-drivers-license"></i> Gained Citizenship status on <?= e(date( 'M, jS, Y', strtotime($meCitizen['mined']) )) ?></li>
     @endif
         <li><i class="icon-li fa fa-globe"></i> Awaiting Starship flight</li>
   </ul>

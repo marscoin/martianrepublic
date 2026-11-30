@@ -88,7 +88,7 @@ $("#publish").click(async (e) => {
     e.preventDefault();
     const cid = "QmSyMr2CjV1qS4cBpVv9EpeXZDuaWxMSyY5Z7Hwrpdb1Mi";
     const message = "test_" + cid;
-    const senderAddress = "<?=$public_address?>";
+    const senderAddress = "<?= e($public_address) ?>";
     const mnemonic = WalletKey.get().trim();
 
     try {

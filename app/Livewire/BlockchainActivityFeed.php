@@ -30,43 +30,43 @@ class BlockchainActivityFeed extends Component
     private function formatActivityDescription($activity)
     {
         $description = '';
-        $embeddedLink = ! empty($activity->embedded_link) ? $activity->embedded_link : '#';
+        $embeddedLink = self::safeLink($activity->embedded_link);
 
         switch ($activity->tag) {
             case 'GP':
                 $description = 'joined the general Martian ';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>public</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>public</a>.";
                 }
                 break;
             case 'CT':
                 $description = 'was ';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>granted citizenship</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>granted citizenship</a>.";
                 }
                 break;
             case 'ED':
                 $description = 'endorsed a new ';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>citizenship application</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>citizenship application</a>.";
                 }
                 break;
             case 'PR':
                 $description = 'launched a new voting proposal.';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>View Proposal</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>View Proposal</a>.";
                 }
                 break;
             case 'SP':
                 $description = 'signed a post.';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>Read Post</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>Read Post</a>.";
                 }
                 break;
             case 'LB':
                 $description = 'made a logbook entry.';
-                if (! empty($activity->embedded_link)) {
-                    $description .= " <a target='_blank' href='{$embeddedLink}'>Read Entry</a>.";
+                if ($embeddedLink) {
+                    $description .= " <a target='_blank' rel='noopener noreferrer' href='{$embeddedLink}'>Read Entry</a>.";
                 }
                 break;
             default:
@@ -85,5 +85,15 @@ class BlockchainActivityFeed extends Component
     public function render()
     {
         return view('livewire.blockchain-activity-feed');
+    }
+
+    /** Only links to Marscoin's IPFS gateway, escaped for an attribute; otherwise none. */
+    private static function safeLink(?string $link): ?string
+    {
+        if (! is_string($link) || ! preg_match('~^https://ipfs\.marscoin\.org/ipfs/[A-Za-z0-9]+(/[A-Za-z0-9._-]*)*$~', $link)) {
+            return null;
+        }
+
+        return e($link);
     }
 }

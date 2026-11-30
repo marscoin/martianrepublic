@@ -151,7 +151,7 @@ Route::middleware(['auth'])->group(function () {
     Route::any('/congress/voting', [CongressController::class, 'showVoting']);
     Route::any('/congress/voting/new', [CongressController::class, 'newProposal']);
     Route::get('/congress/ballot/pending', [CongressController::class, 'pendingBallots']);
-    Route::get('/congress/ballot/{propid?}', [CongressController::class, 'acquireBallot']);
+    Route::get('/congress/ballot/{propid?}', [CongressController::class, 'acquireBallot'])->whereNumber('propid');
     Route::post('/congress/vote/breakdown', [CongressController::class, 'breakdown']);
     Route::post('/congress/proposal/diff', [CongressController::class, 'proposalDiff']);
     Route::post('/congress/proposal/withdraw', [CongressController::class, 'withdrawProposal']);

@@ -1524,7 +1524,7 @@ img { max-width: 100%; height: auto; }
       </div>
     </div>
     <div class="mr-footer-bottom">
-      <p>Copyright &copy; 2014&ndash;<?=date('Y')?> The Marscoin Foundation, Inc.</p>
+      <p>Copyright &copy; 2014&ndash;<?= e(date('Y')) ?> The Marscoin Foundation, Inc.</p>
       <div class="mr-footer-bottom-links">
         <a href="/status">Server Status</a>
         <a href="/privacy">Privacy</a>

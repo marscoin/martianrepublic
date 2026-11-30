@@ -45,17 +45,17 @@
 
         {{-- Identity Header --}}
         <div style="margin-bottom: 20px;">
-            <h2 style="font-family: 'Orbitron', sans-serif; font-size: 20px; font-weight: 700; letter-spacing: 1px; margin: 0 0 6px;"><?=$citcache->firstName?> <?=$citcache->lastName?></h2>
-            <p style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--mr-text-dim, #8a8998); margin: 0 0 14px;"><?=$citcache->shortbio?></p>
+            <h2 style="font-family: 'Orbitron', sans-serif; font-size: 20px; font-weight: 700; letter-spacing: 1px; margin: 0 0 6px;"><?= e($citcache->firstName) ?> <?= e($citcache->lastName) ?></h2>
+            <p style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--mr-text-dim, #8a8998); margin: 0 0 14px;"><?= e($citcache->shortbio) ?></p>
 
             <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
                 @if($isGP && $mePublic)
-                <a target="_blank" href="https://explore.marscoin.org/tx/<?=$mePublic['txid']?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; background: rgba(0,228,255,0.08); border: 1px solid rgba(0,228,255,0.2); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; text-decoration: none; color: var(--mr-cyan, #00e4ff);">
+                <a target="_blank" href="https://explore.marscoin.org/tx/<?= e($mePublic['txid']) ?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; background: rgba(0,228,255,0.08); border: 1px solid rgba(0,228,255,0.2); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; text-decoration: none; color: var(--mr-cyan, #00e4ff);">
                     <i class="fa fa-check-circle"></i> General Public
                 </a>
                 @endif
                 @if(!is_null($meCitizen))
-                <a target="_blank" href="https://explore.marscoin.org/tx/<?=$meCitizen['txid']?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; background: rgba(52,211,153,0.08); border: 1px solid rgba(52,211,153,0.2); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; text-decoration: none; color: var(--mr-green, #34d399);">
+                <a target="_blank" href="https://explore.marscoin.org/tx/<?= e($meCitizen['txid']) ?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; background: rgba(52,211,153,0.08); border: 1px solid rgba(52,211,153,0.2); border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; text-decoration: none; color: var(--mr-green, #34d399);">
                     <i class="fa fa-shield-halved"></i> MCR Citizen
                 </a>
                 @endif
@@ -63,10 +63,10 @@
 
             <div style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--mr-text-faint, #5a5968); line-height: 2;">
                 @if($isGP && $mePublic)
-                <div><i class="fa fa-users" style="width: 16px; color: var(--mr-cyan); margin-right: 6px;"></i> Joined the Republic on <?=date('M jS, Y', strtotime($mePublic['mined']))?></div>
+                <div><i class="fa fa-users" style="width: 16px; color: var(--mr-cyan); margin-right: 6px;"></i> Joined the Republic on <?= e(date('M jS, Y', strtotime($mePublic['mined']))) ?></div>
                 @endif
                 @if(!is_null($meCitizen))
-                <div><i class="fa fa-id-card" style="width: 16px; color: var(--mr-green); margin-right: 6px;"></i> Gained Citizenship on <?=date('M jS, Y', strtotime($meCitizen['mined']))?></div>
+                <div><i class="fa fa-id-card" style="width: 16px; color: var(--mr-green); margin-right: 6px;"></i> Gained Citizenship on <?= e(date('M jS, Y', strtotime($meCitizen['mined']))) ?></div>
                 @endif
                 <div><i class="fa fa-rocket" style="width: 16px; color: var(--mr-mars); margin-right: 6px;"></i> Awaiting Starship flight</div>
             </div>
@@ -108,11 +108,11 @@
                         Signed Public Message
                     </div>
                     <blockquote style="border-left: 2px solid var(--mr-cyan, #00e4ff); padding-left: 12px; margin: 0 0 10px; font-size: 13px; color: var(--mr-text, #e0dfe6);">
-                        <?=str_replace('\"', "'", str_replace('\n', "\n", $f->message))?>
+                        <?= e(str_replace('\"', "'", str_replace('\n', "\n", $f->message))) ?>
                     </blockquote>
                     <div style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-faint);">
-                        <a target="_blank" href="https://explore.marscoin.org/tx/<?=$f->txid?>" style="text-decoration: none;"><i class="fa fa-cube" style="margin-right: 4px;"></i> Block <?=$f->blockid?></a>
-                        <span><i class="fa fa-clock" style="margin-right: 4px;"></i> <?=$f->mined?></span>
+                        <a target="_blank" href="https://explore.marscoin.org/tx/<?= e($f->txid) ?>" style="text-decoration: none;"><i class="fa fa-cube" style="margin-right: 4px;"></i> Block <?= e($f->blockid) ?></a>
+                        <span><i class="fa fa-clock" style="margin-right: 4px;"></i> <?= e($f->mined) ?></span>
                     </div>
                 </div>
                 <?php } ?>
@@ -132,12 +132,12 @@
                         </div>
                         <div>
                             <div style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--mr-green);">Endorsed by citizen</div>
-                            <a target="_blank" href="https://explore.marscoin.org/tx/<?=$e->txid?>" style="font-family: 'JetBrains Mono', monospace; font-size: 10px; text-decoration: none;"><?=$e->address?></a>
+                            <a target="_blank" href="https://explore.marscoin.org/tx/<?= e($e->txid) ?>" style="font-family: 'JetBrains Mono', monospace; font-size: 10px; text-decoration: none;"><?= e($e->address) ?></a>
                         </div>
                     </div>
                     <div style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-faint);">
-                        <span><i class="fa fa-cube" style="margin-right: 4px;"></i> Block <?=$e->blockid?></span>
-                        <span><i class="fa fa-clock" style="margin-right: 4px;"></i> <?=$e->mined?></span>
+                        <span><i class="fa fa-cube" style="margin-right: 4px;"></i> Block <?= e($e->blockid) ?></span>
+                        <span><i class="fa fa-clock" style="margin-right: 4px;"></i> <?= e($e->mined) ?></span>
                     </div>
                 </div>
                 <?php }

@@ -354,6 +354,7 @@ class CongressController extends Controller
 
     public function acquireBallot($propid)
     {
+        $propid = (int) $propid;
         if (Auth::check()) {
             $uid = Auth::user()->id;
             $profile = Profile::where('userid', '=', $uid)->first();

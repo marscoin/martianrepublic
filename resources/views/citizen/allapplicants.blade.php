@@ -41,14 +41,14 @@
                 $completionPct = ($completedFields / $total_fields) * 100;
                 $isComplete = empty($missing_fields);
             ?>
-            <div style="padding: 16px 18px; background: var(--mr-surface, #12121e); border: 1px solid <?=$isComplete ? 'rgba(52,211,153,0.15)' : 'var(--mr-border, rgba(255,255,255,0.06))'?>; border-radius: 10px;">
+            <div style="padding: 16px 18px; background: var(--mr-surface, #12121e); border: 1px solid <?= e($isComplete ? 'rgba(52,211,153,0.15)' : 'var(--mr-border, rgba(255,255,255,0.06))') ?>; border-radius: 10px;">
                 <div style="display: flex; align-items: center; gap: 14px;">
-                    <img src="<?=$apps->avatar_link?>" onerror="this.onerror=null; this.src='https://martianrepublic.org/assets/citizen/generic_profile.jpg'"
-                         style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid <?=$isComplete ? 'rgba(52,211,153,0.25)' : 'rgba(245,158,11,0.25)'?>; flex-shrink: 0;">
+                    <img src="<?= e($apps->avatar_link) ?>" onerror="this.onerror=null; this.src='https://martianrepublic.org/assets/citizen/generic_profile.jpg'"
+                         style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid <?= e($isComplete ? 'rgba(52,211,153,0.25)' : 'rgba(245,158,11,0.25)') ?>; flex-shrink: 0;">
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
                             <span style="font-family: 'Orbitron', sans-serif; font-size: 12px; font-weight: 600; color: #fff;">
-                                <?=$apps->fullname ?: 'Anonymous Applicant'?>
+                                <?= e($apps->fullname ?: 'Anonymous Applicant') ?>
                             </span>
                             @if($isComplete)
                                 <span style="font-family: 'JetBrains Mono', monospace; font-size: 8px; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px; border-radius: 3px; background: rgba(52,211,153,0.12); color: var(--mr-green, #34d399); border: 1px solid rgba(52,211,153,0.25);">
@@ -56,7 +56,7 @@
                                 </span>
                             @else
                                 <span style="font-family: 'JetBrains Mono', monospace; font-size: 8px; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px; border-radius: 3px; background: rgba(245,158,11,0.1); color: #f59e0b; border: 1px solid rgba(245,158,11,0.2);">
-                                    <?=$completedFields?>/<?=$total_fields?> Fields
+                                    <?= e($completedFields) ?>/<?= e($total_fields) ?> Fields
                                 </span>
                             @endif
                         </div>
@@ -64,7 +64,7 @@
                         {{-- Completion Progress --}}
                         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
                             <div style="flex: 1; height: 3px; background: var(--mr-dark, #0c0c16); border-radius: 2px; overflow: hidden;">
-                                <div style="height: 100%; width: <?=$completionPct?>%; background: <?=$isComplete ? 'var(--mr-green, #34d399)' : '#f59e0b'?>; border-radius: 2px;"></div>
+                                <div style="height: 100%; width: <?= e($completionPct) ?>%; background: <?= e($isComplete ? 'var(--mr-green, #34d399)' : '#f59e0b') ?>; border-radius: 2px;"></div>
                             </div>
                         </div>
 
@@ -80,7 +80,7 @@
                         @else
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                             <span style="font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-faint);">
-                                <?=$apps->address ? substr($apps->address, 0, 16) . '...' : ''?> · <?=$apps->created_at ? date('M j, Y', strtotime($apps->created_at)) : ''?>
+                                <?= e($apps->address ? substr($apps->address, 0, 16) . '...' : '') ?> · <?= e($apps->created_at ? date('M j, Y', strtotime($apps->created_at)) : '') ?>
                             </span>
                             <span style="font-family: 'JetBrains Mono', monospace; font-size: 8px; padding: 2px 8px; border-radius: 3px; background: rgba(0,228,255,0.08); color: var(--mr-cyan, #00e4ff); border: 1px solid rgba(0,228,255,0.15); animation: civicPulse 2s infinite;">
                                 <i class="fa fa-pen-to-square" style="margin-right: 3px;"></i> Awaiting on-chain notarization
@@ -93,7 +93,7 @@
                 {{-- Citizen Actions --}}
                 @if($isCitizen)
                 <div style="display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--mr-border, rgba(255,255,255,0.04));">
-                    <a data-toggle="modal" href="#donateModal" data-donate-id="<?=$apps->userid?>" data-donate-for="<?=$apps->fullname?>" data-donate-to="<?=$apps->address?>"
+                    <a data-toggle="modal" href="#donateModal" data-donate-id="<?= e($apps->userid) ?>" data-donate-for="<?= e($apps->fullname) ?>" data-donate-to="<?= e($apps->address) ?>"
                        style="display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; background: rgba(52,211,153,0.08); border: 1px solid rgba(52,211,153,0.2); border-radius: 5px; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-green); text-decoration: none; transition: all 0.2s;">
                         <i class="fa fa-gift"></i> Donate
                     </a>
@@ -103,9 +103,9 @@
                             <i class="fa fa-flag"></i> Reject <span class="caret"></span>
                         </button>
                         <ul class="dropdown-menu" style="background: var(--mr-surface); border-color: var(--mr-border-bright);">
-                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?=$apps->userid?>', 'avatar_link')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Missing Image</a></li>
-                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?=$apps->userid?>', 'liveness_link')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Incomplete Video</a></li>
-                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?=$apps->userid?>', 'duplicate')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Duplicate Entry</a></li>
+                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?= e($apps->userid) ?>', 'avatar_link')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Missing Image</a></li>
+                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?= e($apps->userid) ?>', 'liveness_link')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Incomplete Video</a></li>
+                            <li><a class="dropdown-item" href="javascript:;" onclick="rejectApplication('<?= e($apps->userid) ?>', 'duplicate')" style="color: var(--mr-text-dim); font-size: 12px; padding: 6px 14px;">Duplicate Entry</a></li>
                         </ul>
                     </div>
                     @endif

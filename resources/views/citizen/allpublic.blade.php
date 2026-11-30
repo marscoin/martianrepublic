@@ -44,16 +44,16 @@
                 $isEligible = $endorseCount >= $threshold && $threshold > 0;
                 $progress = $threshold > 0 ? min(100, ($endorseCount / $threshold) * 100) : 100;
             ?>
-            <div style="padding: 16px 18px; background: <?=$isEligible ? 'linear-gradient(135deg, rgba(52,211,153,0.04), var(--mr-surface, #12121e))' : 'var(--mr-surface, #12121e)'?>; border: 1px solid <?=$isEligible ? 'rgba(52,211,153,0.25)' : 'var(--mr-border, rgba(255,255,255,0.06))'?>; border-radius: 10px; transition: all 0.2s;" onmouseover="this.style.borderColor='<?=$isEligible ? 'var(--mr-green)' : 'rgba(0,228,255,0.2)'?>'" onmouseout="this.style.borderColor='<?=$isEligible ? 'rgba(52,211,153,0.25)' : 'var(--mr-border)'?>'">
+            <div style="padding: 16px 18px; background: <?= e($isEligible ? 'linear-gradient(135deg, rgba(52,211,153,0.04), var(--mr-surface, #12121e))' : 'var(--mr-surface, #12121e)') ?>; border: 1px solid <?= e($isEligible ? 'rgba(52,211,153,0.25)' : 'var(--mr-border, rgba(255,255,255,0.06))') ?>; border-radius: 10px; transition: all 0.2s;" onmouseover="this.style.borderColor='<?= e($isEligible ? 'var(--mr-green)' : 'rgba(0,228,255,0.2)') ?>'" onmouseout="this.style.borderColor='<?= e($isEligible ? 'rgba(52,211,153,0.25)' : 'var(--mr-border)') ?>'">
                 <div style="display: flex; align-items: center; gap: 14px;">
-                    <a href="/citizen/id/<?=$gp->public_address?>">
+                    <a href="/citizen/id/<?= e($gp->public_address) ?>">
                         <img src="{{ $gp->avatar_link }}" onerror="this.onerror=null; this.src='https://martianrepublic.org/assets/citizen/generic_profile.jpg'"
                              style="width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(0,228,255,0.2); flex-shrink: 0;">
                     </a>
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
-                            <a href="/citizen/id/<?=$gp->public_address?>" style="font-family: 'Orbitron', sans-serif; font-size: 12px; font-weight: 600; color: #fff; text-decoration: none;">
-                                <?=$gp->fullname ?: $gp->firstname . ' ' . $gp->lastname?>
+                            <a href="/citizen/id/<?= e($gp->public_address) ?>" style="font-family: 'Orbitron', sans-serif; font-size: 12px; font-weight: 600; color: #fff; text-decoration: none;">
+                                <?= e($gp->fullname ?: $gp->firstname . ' ' . $gp->lastname) ?>
                             </a>
                             @if($isEligible)
                             <span style="font-family: 'JetBrains Mono', monospace; font-size: 8px; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px; border-radius: 3px; background: rgba(52,211,153,0.15); color: var(--mr-green, #34d399); border: 1px solid rgba(52,211,153,0.3); flex-shrink: 0; animation: civicPulse 2s infinite;">
@@ -66,8 +66,8 @@
                             @endif
                         </div>
                         <div style="font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-faint, #5a5968); margin-bottom: 8px;">
-                            <a target="_blank" href="https://explore.marscoin.org/tx/<?=$gp->txid?>" style="text-decoration: none; color: var(--mr-text-faint);">
-                                <?=substr($gp->public_address, 0, 16)?>...
+                            <a target="_blank" href="https://explore.marscoin.org/tx/<?= e($gp->txid) ?>" style="text-decoration: none; color: var(--mr-text-faint);">
+                                <?= e(substr($gp->public_address, 0, 16)) ?>...
                             </a>
                             · <?php echo $gp->mined ? date('M Y', strtotime($gp->mined)) : 'pending'; ?>
                         </div>
@@ -75,10 +75,10 @@
                         {{-- Endorsement Progress Bar --}}
                         <div style="display: flex; align-items: center; gap: 10px;">
                             <div style="flex: 1; height: 4px; background: var(--mr-dark, #0c0c16); border-radius: 2px; overflow: hidden; border: 1px solid var(--mr-border);">
-                                <div style="height: 100%; width: <?=$progress?>%; background: <?=$progress >= 100 ? 'var(--mr-green, #34d399)' : 'var(--mr-cyan, #00e4ff)'?>; border-radius: 2px; transition: width 0.5s;"></div>
+                                <div style="height: 100%; width: <?= e($progress) ?>%; background: <?= e($progress >= 100 ? 'var(--mr-green, #34d399)' : 'var(--mr-cyan, #00e4ff)') ?>; border-radius: 2px; transition: width 0.5s;"></div>
                             </div>
-                            <span style="font-family: 'JetBrains Mono', monospace; font-size: 9px; color: <?=$progress >= 100 ? 'var(--mr-green)' : 'var(--mr-text-dim)'?>; flex-shrink: 0;">
-                                <?=$endorseCount?>/<?=$threshold?> endorsements
+                            <span style="font-family: 'JetBrains Mono', monospace; font-size: 9px; color: <?= e($progress >= 100 ? 'var(--mr-green)' : 'var(--mr-text-dim)') ?>; flex-shrink: 0;">
+                                <?= e($endorseCount) ?>/<?= e($threshold) ?> endorsements
                             </span>
                         </div>
                     </div>
@@ -132,9 +132,9 @@
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                     <?php foreach($graduated as $grad){ ?>
-                    <a href="/citizen/id/<?=$grad->public_address?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; background: var(--mr-dark, #0c0c16); border: 1px solid rgba(52,211,153,0.1); border-radius: 6px; text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-dim); transition: border-color 0.2s;" onmouseover="this.style.borderColor='rgba(52,211,153,0.3)'" onmouseout="this.style.borderColor='rgba(52,211,153,0.1)'">
+                    <a href="/citizen/id/<?= e($grad->public_address) ?>" style="display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; background: var(--mr-dark, #0c0c16); border: 1px solid rgba(52,211,153,0.1); border-radius: 6px; text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 9px; color: var(--mr-text-dim); transition: border-color 0.2s;" onmouseover="this.style.borderColor='rgba(52,211,153,0.3)'" onmouseout="this.style.borderColor='rgba(52,211,153,0.1)'">
                         <img src="{{ $grad->avatar_link }}" onerror="this.onerror=null; this.src='https://martianrepublic.org/assets/citizen/generic_profile.jpg'" style="width: 18px; height: 18px; border-radius: 50%; object-fit: cover;">
-                        <?=$grad->firstname?> <?=$grad->lastname?>
+                        <?= e($grad->firstname) ?> <?= e($grad->lastname) ?>
                         <i class="fa fa-check-circle" style="color: var(--mr-green, #34d399); font-size: 8px;"></i>
                     </a>
                     <?php } ?>

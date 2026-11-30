@@ -124,19 +124,19 @@
         <h3>Marscoin Network</h3>
         <div class="mr-network-row">
           <span class="mr-network-label">Block Height</span>
-          <span class="mr-network-value">#<?=$network['blocks']?></span>
+          <span class="mr-network-value">#<?= e($network['blocks']) ?></span>
         </div>
         <div class="mr-network-row">
           <span class="mr-network-label">Connections</span>
-          <span class="mr-network-value"><?=$network['connections']?></span>
+          <span class="mr-network-value"><?= e($network['connections']) ?></span>
         </div>
         <div class="mr-network-row">
           <span class="mr-network-label">Difficulty</span>
-          <span class="mr-network-value"><?=$network['difficulty']?></span>
+          <span class="mr-network-value"><?= e($network['difficulty']) ?></span>
         </div>
         <div class="mr-network-row">
           <span class="mr-network-label">Node Version</span>
-          <span class="mr-network-value"><?=$network['version']?></span>
+          <span class="mr-network-value"><?= e($network['version']) ?></span>
         </div>
       </div>
       <?php } ?>

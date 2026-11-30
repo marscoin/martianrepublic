@@ -816,7 +816,7 @@
                                     {{-- Quoted content is rendered inline via markdown blockquotes --}}
 
                                     <div class="forum-post-body">
-                                        {!! Str::markdown(strip_tags($post->content, "<p><br><strong><em><ul><ol><li><h1><h2><h3><h4><h5><h6><blockquote><code><pre><a><img><table><thead><tbody><tr><th><td><hr><del><sup><sub><dl><dt><dd>")) !!}
+                                        {!! Str::markdown($post->content ?? '', ['html_input' => 'escape', 'allow_unsafe_links' => false]) !!}
                                     </div>
 
                                     @if(!$thread->locked)

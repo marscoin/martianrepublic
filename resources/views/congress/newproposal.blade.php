@@ -747,9 +747,9 @@
             $(".modal-configuration").text($("#" + $("#preset").val() + "-descriptor").text());
             $(".modal-category").text($("#preset").val());
 
-            if ('<?=$public_address?>') {
+            if ('<?= e($public_address) ?>') {
                 $.ajax({
-                    url: "/api/balance/<?=$public_address?>",
+                    url: "/api/balance/<?= e($public_address) ?>",
                     type: 'GET',
                     success: function(balance) {
                         balance = parseFloat(balance.balance);
@@ -771,13 +771,13 @@
                                     obj.meta.hash = sha256(jsonString);
                                     jsonString = JSON.stringify(obj);
                                     var utcnow = new Date().getTime();
-                                    const data = await doAjax("/api/permapinjson", {"type": "proposal_"+utcnow, "payload": jsonString, "address": '<?=$public_address?>'});
+                                    const data = await doAjax("/api/permapinjson", {"type": "proposal_"+utcnow, "payload": jsonString, "address": '<?= e($public_address) ?>'});
                                     if (data.Hash == "Error" || data.Hash == "undefined" || !isValidCID(data.Hash)) {
                                         alert("Pinning data failed. Check IPFS connection and try again later.");
                                         return false;
                                     }
                                     var cid = data.Hash;
-                                    var publicAddress = '<?=$public_address?>';
+                                    var publicAddress = '<?= e($public_address) ?>';
                                     var mnemonic = WalletKey.get().trim();
                                     const result = await MarsWallet.signCivicAction(publicAddress, mnemonic, 'PR_' + cid);
                                     $(".transaction-hash").text(result.txid);

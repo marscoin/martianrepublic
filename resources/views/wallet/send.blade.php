@@ -85,7 +85,7 @@
               <p>Use the form below to send payment to a Marscoin address.</p>
               <p></p>
               <?php if($latest && count($latest) > 0){ ?>
-              <p>Current MARS/USD rate: $<?=round($latest['data'][154]['quote']['USD']['price'], 4)?> (<i>Source:</i> coinmarketcap) for 1 MARS</p>
+              <p>Current MARS/USD rate: $<?= e(round($latest['data'][154]['quote']['USD']['price'], 4)) ?> (<i>Source:</i> coinmarketcap) for 1 MARS</p>
               <?php } ?>
 
               <br><br>
@@ -230,7 +230,7 @@
 </div> <!-- /#wrapper -->
 <footer class="footer">
   <div class="container">
-    <p class="pull-left">Copyright &copy; 2014-<?=date('Y')?> The Marscoin Foundation, Inc.</p>
+    <p class="pull-left">Copyright &copy; 2014-<?= e(date('Y')) ?> The Marscoin Foundation, Inc.</p>
   </div>
 
 <div class="modal scan-popup" tabindex="-1" role="dialog" aria-labelledby="mySmallModalLabel" aria-hidden="true">
@@ -269,7 +269,7 @@ $( "#quick-send" ).click(function() {
 <?php if($latest && count($latest) > 0){ ?>
 $( "#quick-send-mrs-amount" ).keyup(function() {
   if($( "#quick-send-mrs-amount" ).val() ){
-    $("#quick-send-usd-amount").val(parseFloat($( "#quick-send-mrs-amount" ).val() * <?=round($latest['data'][154]['quote']['USD']['price'], 4)?>).toFixed(2));
+    $("#quick-send-usd-amount").val(parseFloat($( "#quick-send-mrs-amount" ).val() * <?= e(round($latest['data'][154]['quote']['USD']['price'], 4)) ?>).toFixed(2));
   }
 });
 <?php }else{?>

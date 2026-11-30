@@ -26,23 +26,23 @@
             <tbody>
                 <?php foreach( $myPublications as $pub){?>
                 <tr>
-                    <td style="font-weight:600; color:#fff;"><?=$pub->title?></td>
+                    <td style="font-weight:600; color:#fff;"><?= e($pub->title) ?></td>
                     <td>
-                        <a target="_blank" href="https://ipfs.marscoin.org/ipfs/<?=$pub->ipfs_hash?>">
+                        <a target="_blank" href="https://ipfs.marscoin.org/ipfs/<?= e($pub->ipfs_hash) ?>">
                             <i class="fa-solid fa-arrow-up-right-from-square" style="margin-right:4px; font-size:9px;"></i>
-                            <?= substr($pub->ipfs_hash, 0, 18) . '...' ?>
+                            <?= e(substr($pub->ipfs_hash, 0, 18) . '...') ?>
                         </a>
                     </td>
                     <td>
                         <span style="font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--mr-text-dim);">
-                            <?=$pub->created_at?>
+                            <?= e($pub->created_at) ?>
                         </span>
                     </td>
                     <td>
                         <?php if($pub->notarization){ ?>
-                            <a target="_blank" href="https://explore1.marscoin.org/tx/<?=$pub->notarization?>">
+                            <a target="_blank" href="https://explore1.marscoin.org/tx/<?= e($pub->notarization) ?>">
                                 <i class="fa-solid fa-link" style="margin-right:4px; font-size:9px;"></i>
-                                <?=substr($pub->notarization, 0, 12)?>...
+                                <?= e(substr($pub->notarization, 0, 12)) ?>...
                             </a>
                         <?php }else{ ?>
                             <span style="color:var(--mr-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px;">&mdash;</span>
@@ -57,10 +57,10 @@
                     <?php }else{ ?>
                     <td>
                         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                            <a data-toggle="modal" href="#notarizemeModal" class="btn-notarize notarizemeModalBtn" rel="<?=$pub->ipfs_hash?>">
+                            <a data-toggle="modal" href="#notarizemeModal" class="btn-notarize notarizemeModalBtn" rel="<?= e($pub->ipfs_hash) ?>">
                                 <i class="fa-solid fa-stamp" style="font-size:10px;"></i> Notarize
                             </a>
-                            <a class="btn-delete unpinModalBtn" rel="<?=$pub->ipfs_hash?>" href="#confirmDeleteModal" data-toggle="modal">
+                            <a class="btn-delete unpinModalBtn" rel="<?= e($pub->ipfs_hash) ?>" href="#confirmDeleteModal" data-toggle="modal">
                                 <i class="fa-solid fa-trash-can" style="font-size:10px;"></i> Delete
                             </a>
                         </div>

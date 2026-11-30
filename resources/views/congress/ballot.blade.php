@@ -747,7 +747,7 @@ function goToStep(step) {
 }
 
 // --- SessionStorage for ballot key resilience ---
-var STORAGE_KEY = 'ballot_<?=$propid?>';
+var STORAGE_KEY = 'ballot_<?= e($propid) ?>';
 
 function saveBallotState(state) {
     try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) {}
@@ -810,7 +810,7 @@ async function backupBallotKeyToServer(randomBytes, hiddenTarget) {
         const resp = await fetch('/congress/ballot/backup-key', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-            body: JSON.stringify({ proposal_id: <?=$propid?>, encrypted_key: ciphertext, encryption_iv: iv, hidden_target: hiddenTarget })
+            body: JSON.stringify({ proposal_id: <?= e($propid) ?>, encrypted_key: ciphertext, encryption_iv: iv, hidden_target: hiddenTarget })
         });
         const data = await resp.json();
         console.log('%c[Ballot] Key backed up to server (ballot #' + data.ballot_id + ')', 'color: #34d399; font-weight: bold;');
@@ -824,7 +824,7 @@ async function updateBallotTxOnServer(txid) {
         await fetch('/congress/ballot/update-tx', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-            body: JSON.stringify({ proposal_id: <?=$propid?>, ballot_txid: txid })
+            body: JSON.stringify({ proposal_id: <?= e($propid) ?>, ballot_txid: txid })
         });
         console.log('[Ballot] Ballot txid saved to server');
     } catch(e) { console.error('[Ballot] Failed to save txid:', e); }
@@ -835,7 +835,7 @@ async function confirmBallotOnServer() {
         const resp = await fetch('/congress/ballot/confirm', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-            body: JSON.stringify({ proposal_id: <?=$propid?> })
+            body: JSON.stringify({ proposal_id: <?= e($propid) ?> })
         });
         const data = await resp.json();
         if (data.notified) console.log('%c[Ballot] Email notification sent!', 'color: #34d399; font-weight: bold;');
@@ -847,7 +847,7 @@ async function markBallotUsedOnServer() {
         await fetch('/congress/ballot/mark-used', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-            body: JSON.stringify({ proposal_id: <?=$propid?> })
+            body: JSON.stringify({ proposal_id: <?= e($propid) ?> })
         });
         console.log('[Ballot] Ballot marked as used, encrypted key wiped');
     } catch(e) { console.error('[Ballot] Mark used failed:', e); }
@@ -858,7 +858,7 @@ async function restoreBallotKeyFromServer() {
         const resp = await fetch('/congress/ballot/restore-key', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-            body: JSON.stringify({ proposal_id: <?=$propid?> })
+            body: JSON.stringify({ proposal_id: <?= e($propid) ?> })
         });
         const data = await resp.json();
         if (!data.found) return null;
@@ -923,7 +923,7 @@ $(document).ready(function() {
 
     const getLocalKey = async () => {
         const mnemonic = WalletKey.get().trim();
-        const sender_address = "<?=$public_address?>".trim()
+        const sender_address = "<?= e($public_address) ?>".trim()
         const seed = my_bundle.bip39.mnemonicToSeedSync(mnemonic);
         const root = my_bundle.bip32.fromSeed(seed, Marscoin.mainnet)
         const child = root.derivePath("m/44'/2'/0'/0/0");
@@ -956,13 +956,13 @@ $(document).ready(function() {
 
         // Save to sessionStorage
         saveBallotState({
-            random_bytes: '<?=$random_bytes?>',
+            random_bytes: '<?= e($random_bytes) ?>',
             hidden_target: hidden_target,
-            propid: <?=$propid?>,
+            propid: <?= e($propid) ?>,
             step: 3
         });
         // Also backup encrypted key to server (user can close browser)
-        backupBallotKeyToServer('<?=$random_bytes?>', hidden_target);
+        backupBallotKeyToServer('<?= e($random_bytes) ?>', hidden_target);
 
         await new Promise(r => setTimeout(r, 300));
         document.getElementById('prep-keys').classList.remove('active');
@@ -1021,7 +1021,7 @@ $(document).ready(function() {
     function genSeed(mnemonic){
         seed = my_bundle.bip39.mnemonicToSeedSync(mnemonic);
         root = my_bundle.bip32.fromSeed(seed, Marscoin.mainnet)
-        child = root.derivePath("m/999999'/107'/<?=$propid?>'");
+        child = root.derivePath("m/999999'/107'/<?= e($propid) ?>'");
         wif2 = child.toWIF()
         bpkk = my_bundle.bitcoin.ECPair.fromWIF(wif2, Marscoin.mainnet);
         addy = nodeToLegacyAddress(bpkk)
@@ -1029,7 +1029,7 @@ $(document).ready(function() {
     }
 
     function getProposalOutputAddress(){
-        rb = '<?=$random_bytes?>';
+        rb = '<?= e($random_bytes) ?>';
         rb = parseHexString(createHexString(rb))
         mnemonic = my_bundle.bip39.entropyToMnemonic(rb)
         const wallet = genSeed(mnemonic)
@@ -1301,7 +1301,7 @@ $(document).ready(function() {
 
     function castVote(voteType) {
         var prefix = voteType === 'yes' ? 'PRY' : voteType === 'no' ? 'PRN' : 'PRA';
-        var message = prefix + "_<?=str_replace("https://ipfs.marscoin.org/ipfs/", "", $proposal->ipfs_hash)?>";
+        var message = prefix + "_<?= e(str_replace("https://ipfs.marscoin.org/ipfs/", "", $proposal->ipfs_hash)) ?>";
 
         sendMARS(0.01, hidden_target).then(function(io) {
             return signMARS(message, 0.01, io);
