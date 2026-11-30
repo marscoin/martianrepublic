@@ -25,25 +25,72 @@ class CivicTransactionVerifier
             if (! is_array($tx) || ! $this->hasRecord($tx, $record)) {
                 return false;
             }
-            // Spending an output of an address proves its key signed this
-            // transaction. Outputs prove nothing: anyone can pay anyone.
-            foreach (array_slice($tx['vin'] ?? [], 0, 10) as $input) {
-                if (! isset($input['txid'], $input['vout'])) {
-                    continue;
-                }
-                $funding = $this->rpc->call('getrawtransaction', [$input['txid'], '1'], 10);
-                $script = is_array($funding) ? ($funding['vout'][$input['vout']]['scriptPubKey'] ?? []) : [];
-                // Newer nodes answer 'address', older ones 'addresses'.
-                $owners = array_filter(array_merge([$script['address'] ?? null], $script['addresses'] ?? []));
-                if (array_intersect($owners, $addresses) !== []) {
-                    return true;
-                }
-            }
+            return $this->spendsFrom($tx, $addresses);
         } catch (\Throwable $error) {
             report($error);
         }
 
         return false;
+    }
+
+    /**
+     * Whether a ballot shuffle transaction reported by the browser is mined
+     * and is this user's: it pays the user's ballot address (the shuffle's
+     * output for them), or spends from one of their civic addresses (their
+     * input to the shuffle).
+     *
+     * @param  string[]  $senderAddresses  the user's civic addresses
+     */
+    public function confirmsBallot(mixed $txid, ?string $ballotAddress, array $senderAddresses): bool
+    {
+        if (! is_string($txid) || ! preg_match('/^[0-9a-f]{64}$/', $txid)) {
+            return false;
+        }
+        try {
+            $tx = $this->rpc->call('getrawtransaction', [$txid, '1'], 10);
+            if (! is_array($tx) || (int) ($tx['confirmations'] ?? 0) < 1) {
+                return false;
+            }
+            if (is_string($ballotAddress) && $ballotAddress !== '') {
+                foreach ($tx['vout'] ?? [] as $output) {
+                    if (in_array($ballotAddress, $this->owners($output['scriptPubKey'] ?? []), true)) {
+                        return true;
+                    }
+                }
+            }
+
+            return $senderAddresses !== [] && $this->spendsFrom($tx, $senderAddresses);
+        } catch (\Throwable $error) {
+            report($error);
+        }
+
+        return false;
+    }
+
+    /**
+     * Spending an output of an address proves its key signed the
+     * transaction. Outputs prove nothing: anyone can pay anyone.
+     */
+    private function spendsFrom(array $tx, array $addresses): bool
+    {
+        foreach (array_slice($tx['vin'] ?? [], 0, 10) as $input) {
+            if (! isset($input['txid'], $input['vout'])) {
+                continue;
+            }
+            $funding = $this->rpc->call('getrawtransaction', [$input['txid'], '1'], 10);
+            $script = is_array($funding) ? ($funding['vout'][$input['vout']]['scriptPubKey'] ?? []) : [];
+            if (array_intersect($this->owners($script), $addresses) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Newer nodes answer 'address', older ones 'addresses'. */
+    private function owners(array $script): array
+    {
+        return array_values(array_filter(array_merge([$script['address'] ?? null], $script['addresses'] ?? [])));
     }
 
     private function hasRecord(array $tx, string $record): bool

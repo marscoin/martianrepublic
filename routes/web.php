@@ -166,7 +166,7 @@ Route::middleware(['auth', 'twofa'])->group(function () {
     Route::post('/congress/ballot/backup-key', [CongressController::class, 'backupBallotKey']);
     Route::post('/congress/ballot/restore-key', [CongressController::class, 'restoreBallotKey']);
     Route::post('/congress/ballot/update-tx', [CongressController::class, 'updateBallotTx']);
-    Route::post('/congress/ballot/confirm', [CongressController::class, 'confirmBallot']);
+    Route::post('/congress/ballot/confirm', [CongressController::class, 'confirmBallot'])->middleware('throttle:10,1');
     Route::post('/congress/ballot/mark-used', [CongressController::class, 'markBallotUsed']);
 });
 

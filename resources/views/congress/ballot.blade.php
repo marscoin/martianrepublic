@@ -830,7 +830,7 @@ async function updateBallotTxOnServer(txid) {
     } catch(e) { console.error('[Ballot] Failed to save txid:', e); }
 }
 
-async function confirmBallotOnServer() {
+async function confirmBallotOnServer(attempt = 0) {
     try {
         const resp = await fetch('/congress/ballot/confirm', {
             method: 'POST',
@@ -839,6 +839,9 @@ async function confirmBallotOnServer() {
         });
         const data = await resp.json();
         if (data.notified) console.log('%c[Ballot] Email notification sent!', 'color: #34d399; font-weight: bold;');
+        // The server asks its own node, which may see the block a little
+        // after the explorer did: ask again a few times.
+        if (!data.confirmed && attempt < 6) setTimeout(() => confirmBallotOnServer(attempt + 1), 20000);
     } catch(e) { console.error('[Ballot] Confirm failed:', e); }
 }
 

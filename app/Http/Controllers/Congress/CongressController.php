@@ -17,6 +17,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Models\Vote;
 use App\Notifications\BallotReadyNotification;
+use App\Services\CivicTransactionVerifier;
 use App\Services\ProposalService;
 use App\Services\TwoFactorSession;
 use Illuminate\Http\Request;
@@ -692,7 +693,7 @@ class CongressController extends Controller
 
         $request->validate([
             'proposal_id' => 'required|integer',
-            'ballot_txid' => 'required|string|max:128',
+            'ballot_txid' => ['required', 'string', 'regex:/^[0-9a-f]{64}$/'],
         ]);
 
         $uid = Auth::user()->id;
@@ -734,6 +735,14 @@ class CongressController extends Controller
 
         if ($ballot->confirmed_at) {
             return response()->json(['confirmed' => true, 'already' => true]);
+        }
+
+        // The browser reports the transaction; only the node's view counts.
+        // It must be mined and fund this user's ballot address, or spend
+        // from their civic address.
+        $civic = CivicWallet::where('user_id', $uid)->pluck('public_addr')->all();
+        if (! app(CivicTransactionVerifier::class)->confirmsBallot($ballot->ballot_txid, $ballot->hidden_target, $civic)) {
+            return response()->json(['confirmed' => false, 'pending' => true]);
         }
 
         // Mark as confirmed
