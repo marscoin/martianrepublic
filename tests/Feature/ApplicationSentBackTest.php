@@ -61,6 +61,10 @@ function sentBackMember(string $kind, ?string $email = null): array
         'userid' => $user->id, 'public_address' => $address, 'firstname' => ucfirst($kind), 'lastname' => 'Example',
         'avatar_link' => 'https://ipfs.marscoin.org/ipfs/QmPhoto'.$user->id, 'liveness_link' => 'https://ipfs.marscoin.org/ipfs/QmVideo'.$user->id,
     ])->save();
+    if ($kind === 'applicant') {
+        // An open application is mined on the chain.
+        (new Feed)->forceFill(['userid' => $user->id, 'address' => $address, 'tag' => 'GP', 'txid' => 'gp'.$user->id, 'mined' => now()])->save();
+    }
 
     return ['user' => $user, 'address' => $address];
 }
@@ -296,6 +300,16 @@ test('the status is rate limited per account', function () {
         sentBackStatus($this, $applicant)->assertOk();
     }
     sentBackStatus($this, $applicant)->assertStatus(429);
+});
+
+test('saved details without an application on the chain are a draft and cannot be sent back', function () {
+    $citizen = sentBackMember('citizen');
+    $draft = sentBackMember('resident');
+    Profile::where('userid', $draft['user']->id)->update(['has_application' => 1]);
+
+    sendBack($this, $citizen, $draft['address'])->assertForbidden()->assertJsonPath('error', 'Only an open application can be sent back.');
+    expect(Citizen::where('userid', $draft['user']->id)->value('avatar_link'))->not->toBeNull();
+    expect(ApplicationRejection::count())->toBe(0);
 });
 
 test('an application mined on the chain can be sent back even when the profile flag is missing', function () {

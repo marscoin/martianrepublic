@@ -72,8 +72,10 @@ class IdentityController extends Controller
             return DB::select('SELECT u.*, p.*, c.*, ( SELECT f.txid FROM feed f WHERE f.userid = u.id AND f.tag = ? AND f.mined IS NOT NULL ORDER BY f.id DESC LIMIT 1 ) AS txid, ( SELECT f.mined FROM feed f WHERE f.userid = u.id AND f.tag = ? AND f.mined IS NOT NULL ORDER BY f.id DESC LIMIT 1 ) AS mined FROM users u JOIN profile p ON u.id = p.userid JOIN citizen c ON u.id = c.userid WHERE EXISTS ( SELECT 1 FROM feed f WHERE f.userid = u.id AND f.tag = ? AND f.mined IS NOT NULL ) AND u.id NOT IN (?) ORDER BY mined DESC LIMIT 100', ['CT', 'CT', 'CT', 6462]);
         });
 
-        $view->everyApplicant = Cache::remember('registry_every_applicant', 300, function () {
-            return DB::select('SELECT profile.userid, users.fullname, citizen.*, civic_wallet.public_addr AS address FROM users, profile, civic_wallet, citizen WHERE profile.userid = users.id AND users.id = civic_wallet.user_id AND citizen.userid = users.id AND profile.has_application = ? AND users.id NOT IN (?) ORDER BY citizen.created_at DESC LIMIT 100', [1, 6462]);
+        // Open applications only (App\Services\OpenApplications): mined on
+        // the chain, not a citizen yet. Saved details alone are a draft.
+        $view->everyApplicant = Cache::remember('registry_open_applicants', 300, function () {
+            return DB::select('SELECT profile.userid, users.fullname, citizen.*, civic_wallet.public_addr AS address FROM users, profile, civic_wallet, citizen WHERE profile.userid = users.id AND users.id = civic_wallet.user_id AND citizen.userid = users.id AND EXISTS (SELECT 1 FROM feed f WHERE f.userid = users.id AND f.tag = ? AND f.mined IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM feed f WHERE f.userid = users.id AND f.tag = ? AND f.mined IS NOT NULL) AND (profile.citizen IS NULL OR profile.citizen <> 1) AND users.id NOT IN (?) ORDER BY citizen.created_at DESC LIMIT 100', ['GP', 'CT', 6462]);
         });
 
         if (Auth::check()) {

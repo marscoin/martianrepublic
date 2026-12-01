@@ -7,6 +7,7 @@ use App\Models\CivicWallet;
 use App\Models\Feed;
 use App\Models\Profile;
 use App\Models\User;
+use App\Services\OpenApplications;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -99,10 +100,10 @@ class FeedApiController extends Controller
     {
         $perPage = 25;
 
-        $applicants = User::whereHas('profile', function ($query) {
-            $query->where('has_application', 1);
-        })
-            ->where('id', '!=', 6462) // Exclude user with id 6462
+        // Open applications only: mined on the chain, not a citizen yet.
+        // Saved details alone are a draft and are not listed.
+        $applicants = OpenApplications::constrain(User::query(), 'users.id')
+            ->whereNotIn('users.id', OpenApplications::HIDDEN)
             ->with(['profile', 'hdWallet' => function ($query) {
                 $query->select('user_id', 'public_addr');
             }, 'civicWallet' => function ($query) {

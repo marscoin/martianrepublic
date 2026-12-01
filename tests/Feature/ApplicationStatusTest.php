@@ -84,8 +84,25 @@ test('a mined application is confirmed', function (array $profile, string $statu
 // GET /api/feed/applicant: an address to send Marscoin to
 // ============================================================
 
+function publishApplication(User $user, string $address): void
+{
+    Feed::create(['userid' => $user->id, 'address' => $address, 'tag' => 'GP', 'txid' => hash('sha256', 'gp'.$address), 'mined' => now()]);
+}
+
+test('only open applications are listed: drafts and citizens are not', function () {
+    applicant('MDraftOnlyAddress');  // saved details, nothing on the chain
+    $citizen = applicant('MCitizenAddress', ['general_public' => 1, 'citizen' => 1, 'has_application' => 0]);
+    publishApplication($citizen, 'MCitizenAddress');
+    $open = applicant('MOpenAddress', ['general_public' => 1, 'has_application' => 0]);
+    publishApplication($open, 'MOpenAddress');
+
+    $list = $this->getJson('/api/feed/applicant')->assertOk();
+    expect($list->json('total'))->toBe(1);
+    expect($list->json('data.0.address'))->toBe('MOpenAddress');
+});
+
 test('applicants registered in the app are listed with their civic address', function () {
-    applicant('MCivicOnlyAddress');
+    publishApplication(applicant('MCivicOnlyAddress'), 'MCivicOnlyAddress');
 
     $row = $this->getJson('/api/feed/applicant')->assertOk()->json('data.0');
     expect($row['fullname'])->toBe('Ada Applicant');
@@ -94,11 +111,13 @@ test('applicants registered in the app are listed with their civic address', fun
 
 test('the civic address is preferred and the hd wallet address remains the fallback', function () {
     $both = applicant('MCivicAddress');
+    publishApplication($both, 'MCivicAddress');
     HDWallet::create(['user_id' => $both->id, 'wallet_type' => 'MARS', 'public_addr' => 'MGeneralAddress']);
 
     expect($this->getJson('/api/feed/applicant')->assertOk()->json('data.0.address'))->toBe('MCivicAddress');
 
     $legacy = applicant('MLegacyCitizenRow', [], false);
+    publishApplication($legacy, 'MLegacyHdAddress');
     HDWallet::create(['user_id' => $legacy->id, 'wallet_type' => 'MARS', 'public_addr' => 'MLegacyHdAddress']);
 
     expect($this->getJson('/api/feed/applicant')->assertOk()->json('data.0.address'))->toBe('MLegacyHdAddress');

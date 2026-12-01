@@ -35,6 +35,10 @@ function registryMember(string $email, string $kind): User
         'userid' => $user->id, 'public_address' => 'M'.substr(md5($email), 0, 30), 'firstname' => 'M',
         'avatar_link' => 'https://ipfs.marscoin.org/ipfs/avatar', 'liveness_link' => 'https://ipfs.marscoin.org/ipfs/video',
     ])->save();
+    if ($kind === 'applicant') {
+        // An open application is mined on the chain.
+        Feed::create(['userid' => $user->id, 'address' => 'M'.substr(md5($email), 0, 30), 'tag' => 'GP', 'txid' => hash('sha256', 'gp'.$email), 'mined' => now()]);
+    }
     if ($kind === 'citizen') {
         Feed::create(['userid' => $user->id, 'address' => 'M'.substr(md5($email), 0, 30), 'tag' => 'CT', 'txid' => hash('sha256', $email), 'mined' => now()]);
     }

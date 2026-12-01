@@ -2,7 +2,7 @@
 
 namespace App\Livewire;
 
-use App\Models\Profile;
+use App\Services\OpenApplications;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
@@ -15,15 +15,9 @@ class MartianRepublicStats extends Component
             ->where('tag', 'GP')
             ->count();
 
-        $applicantsCount = Profile::where('has_application', 1)
-            ->where(function ($query) {
-                $query->whereNull('citizen')
-                    ->orWhere('citizen', '<>', 1);
-            })
-            ->where(function ($query) {
-                $query->whereNull('general_public')
-                    ->orWhere('general_public', '<>', 1);
-            })
+        // Open applications: mined on the chain, not a citizen yet.
+        $applicantsCount = OpenApplications::constrain(DB::table('users'), 'users.id')
+            ->whereNotIn('users.id', OpenApplications::HIDDEN)
             ->count();
 
         $newarrivalsCount = DB::table('profile')
