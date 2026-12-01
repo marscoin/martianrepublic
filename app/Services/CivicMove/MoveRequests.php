@@ -236,6 +236,11 @@ class MoveRequests
             ->whereNotExists(fn ($q) => $q->from('feed as ct')->whereColumn('ct.userid', 'f.userid')->where('ct.tag', 'CT')->whereNotNull('ct.mined'))
             // No photo, no endorsement: citizens endorse someone whose photo they have checked.
             ->whereExists(fn ($q) => $q->from('citizen as c')->whereColumn('c.userid', 'f.userid')->whereNotNull('c.avatar_link')->where('c.avatar_link', '!=', ''))
+            // Test accounts: "test" anywhere in their name, in any case.
+            ->whereNotExists(fn ($q) => $q->from('citizen as tn')->whereColumn('tn.userid', 'f.userid')
+                ->where(fn ($name) => $name->whereRaw('LOWER(tn.displayname) LIKE ?', ['%test%'])
+                    ->orWhereRaw('LOWER(tn.firstname) LIKE ?', ['%test%'])->orWhereRaw('LOWER(tn.lastname) LIKE ?', ['%test%'])))
+            ->whereNotExists(fn ($q) => $q->from('users as tu')->whereColumn('tu.id', 'f.userid')->whereRaw('LOWER(tu.fullname) LIKE ?', ['%test%']))
             // Nor someone whose video was sent back and not recorded again (App\Services\ApplicationRejections).
             ->whereNotExists(fn ($q) => $q->from('application_rejections as r')
                 ->join('citizen as cv', 'cv.userid', '=', 'r.applicant_user_id')

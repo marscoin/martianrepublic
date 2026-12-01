@@ -333,6 +333,31 @@ test('an applicant without a photo is not listed to endorse', function () {
     expect(collect($items)->pluck('ref')->all())->toBe([$withPhoto['address']]);
 });
 
+test('test accounts are not listed to endorse', function (array $options) {
+    $me = mover('Yanina');
+    $real = applicantFor('Cyrus');
+    applicantFor('Dana', $options);
+
+    $items = $this->actingAs($me['user'], 'sanctum')->getJson('/api/civic/todo')->assertOk()->json();
+
+    expect(collect($items)->pluck('ref')->all())->toBe([$real['address']]);
+})->with([
+    'display name' => [['displayname' => 'Test New']],
+    'inside a word, upper case' => [['displayname' => 'MobileTEST']],
+]);
+
+test('test in the first or account name also keeps an applicant off the to-do', function () {
+    $me = mover('Yanina');
+    $real = applicantFor('Cyrus');
+    applicantFor('Testa');
+    $account = applicantFor('Dana');
+    User::where('id', $account['user']->id)->update(['fullname' => 'qa test']);
+
+    $items = $this->actingAs($me['user'], 'sanctum')->getJson('/api/civic/todo')->assertOk()->json();
+
+    expect(collect($items)->pluck('ref')->all())->toBe([$real['address']]);
+});
+
 test('an applicant whose video was sent back is not listed to endorse until they record it again', function () {
     $me = mover('Yanina');
     $ada = applicantFor('Ada');
