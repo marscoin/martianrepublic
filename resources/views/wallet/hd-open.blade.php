@@ -609,16 +609,28 @@
                             <span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--mr-text-dim);">MARS</span>
                         </div>
                     </div>
-                    <button onclick="fundCivicWallet()" style="
-                        display: flex; align-items: center; gap: 6px;
-                        padding: 8px 16px; border-radius: 6px;
-                        background: var(--mr-mars, #c84125); border: none;
-                        font-family: 'JetBrains Mono', monospace; font-size: 10px;
-                        font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
-                        color: #fff; cursor: pointer; transition: all 0.2s; flex-shrink: 0;
-                    " onmouseover="this.style.background='#d94e30';this.style.boxShadow='0 4px 16px rgba(200,65,37,0.3)'" onmouseout="this.style.background='var(--mr-mars, #c84125)';this.style.boxShadow='none'">
-                        <i class="fa fa-arrow-up"></i> Fund
-                    </button>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                        <button id="sweep-civic-btn" type="button" onclick="sweepCivicWallet()" title="Move excess balance off your exposed civic identity address to a fresh internal HD address, keeping 0.01 MARS for civic fees" style="
+                            display: none; align-items: center; gap: 6px;
+                            padding: 8px 14px; border-radius: 6px;
+                            background: transparent; border: 1px solid rgba(200,65,37,0.45);
+                            font-family: 'JetBrains Mono', monospace; font-size: 10px;
+                            font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
+                            color: #fff; cursor: pointer; transition: all 0.2s;
+                        " onmouseover="this.style.background='rgba(200,65,37,0.18)'" onmouseout="this.style.background='transparent'">
+                            <i class="fa fa-shield"></i> Move Balance
+                        </button>
+                        <button onclick="fundCivicWallet()" style="
+                            display: flex; align-items: center; gap: 6px;
+                            padding: 8px 16px; border-radius: 6px;
+                            background: var(--mr-mars, #c84125); border: none;
+                            font-family: 'JetBrains Mono', monospace; font-size: 10px;
+                            font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
+                            color: #fff; cursor: pointer; transition: all 0.2s; flex-shrink: 0;
+                        " onmouseover="this.style.background='#d94e30';this.style.boxShadow='0 4px 16px rgba(200,65,37,0.3)'" onmouseout="this.style.background='var(--mr-mars, #c84125)';this.style.boxShadow='none'">
+                            <i class="fa fa-arrow-up"></i> Fund
+                        </button>
+                    </div>
                 </div>
                 <script>
                 // Fetch civic wallet balance
@@ -630,11 +642,68 @@
                         .then(function(d) {
                             var bal = parseFloat(d.balance || 0);
                             document.getElementById('civic-balance-display').textContent = bal.toFixed(4);
+                            var sweepBtn = document.getElementById('sweep-civic-btn');
+                            if (sweepBtn && bal > 0.0105) {
+                                sweepBtn.style.display = 'flex';
+                            }
                         })
                         .catch(function() {
                             document.getElementById('civic-balance-display').textContent = '—';
                         });
                 })();
+
+                async function sweepCivicWallet() {
+                    var civicAddr = '{{ $civic_addr ?? "" }}';
+                    if (!civicAddr) { alert('No civic wallet found.'); return; }
+                    if (typeof window.MarsWallet === 'undefined' || typeof window.MarsWallet.sweepCivicExcess !== 'function') {
+                        alert('Wallet signing module is still loading. Please try again.');
+                        return;
+                    }
+                    var mnemonic = (typeof WalletKey !== 'undefined' && WalletKey.get) ? WalletKey.get() : null;
+                    if (!mnemonic) {
+                        alert('Please unlock your wallet before moving funds off your civic address.');
+                        return;
+                    }
+                    var ok = window.confirm(
+                        'Move excess balance off your exposed civic identity address (' + civicAddr + ') ' +
+                        'to a fresh unused internal HD address in this wallet?\n\n' +
+                        '0.01 MARS will remain on your civic address to cover future civic action fees.'
+                    );
+                    if (!ok) return;
+                    var btn = document.getElementById('sweep-civic-btn');
+                    var origHtml = btn ? btn.innerHTML : '';
+                    if (btn) {
+                        btn.disabled = true;
+                        btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Moving…';
+                    }
+                    try {
+                        var result = await window.MarsWallet.sweepCivicExcess(civicAddr, mnemonic, 0.01);
+                        var msg = 'Moved excess balance to fresh address ' + result.destination + ' (tx: ' + result.txid + ').';
+                        if (typeof toastr !== 'undefined') {
+                            toastr.success(msg, 'Civic Balance Moved');
+                        } else {
+                            alert(msg);
+                        }
+                        var balEl = document.getElementById('civic-balance-display');
+                        if (balEl) balEl.textContent = '0.0100';
+                        if (btn) btn.style.display = 'none';
+                        if (typeof discoverHDAddresses === 'function') {
+                            discoverHDAddresses(mnemonic);
+                        }
+                    } catch (err) {
+                        var errMsg = window.MarsWallet.friendlyError ? window.MarsWallet.friendlyError(err) : (err.message || 'Sweep failed.');
+                        if (typeof toastr !== 'undefined') {
+                            toastr.error(errMsg, 'Sweep Failed');
+                        } else {
+                            alert(errMsg);
+                        }
+                    } finally {
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.innerHTML = origHtml;
+                        }
+                    }
+                }
 
                 function fundCivicWallet() {
                     var civicAddr = '{{ $civic_addr ?? "" }}';
@@ -1297,6 +1366,7 @@
         @include('footer')
     </footer>
     <script src="/assets/wallet/js/dist/my_bundle.js"></script>
+    @include('partials.mars-tx')
     <script src="/assets/wallet/js/key-proof.js"></script>
     <script src="/assets/wallet/js/libs/jquery-1.10.2.min.js"></script>
     <script src="/assets/wallet/js/libs/bootstrap.min.js"></script>
