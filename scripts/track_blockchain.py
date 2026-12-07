@@ -1972,6 +1972,10 @@ def analyze_embedded_data(cur, db, data, addr, txid, height, blockdate, block_ha
         cache_voting_proposal(cur, db, addr, head, body, userid, txid, height, blockdate)
     elif head in ("MA", "MX"):
         process_move_vote(cur, db, addr, head, body, txid, height, blockdate)
+    elif head == "MG":
+        # Legacy MG_ wallet-migration tags are retired and superseded by
+        # citizen-approved MV_ / MA_ / MX_ identity moves (WO-003).
+        logger.info(f"Ignoring retired MG_ record in {txid[:8]} (superseded by MV_/MA_/MX_)")
 
 
 def analyze_embedded_anonymous_data(cur, db, data, transaction, height, blockdate, block_hash, median_time=None):
@@ -2158,8 +2162,12 @@ def signers_of(transaction):
     return record_author.signer_addresses(transaction, get_tx_details)
 
 
+ANONYMOUS_VOTE_PREFIXES = ("PRY_", "PRN_", "PRA_")
+
+
 def process_record(cur, db, plain, owner_address, transaction, height, mined, block_hash, median_time=None, processing_height=None):
-    if plain.startswith("MV_") or owner_address:
+    is_anonymous_vote = plain.startswith(ANONYMOUS_VOTE_PREFIXES) and not owner_address
+    if plain.startswith("MV_") or owner_address or not is_anonymous_vote:
         # A civic record is sent from one address. In a transaction several
         # people sign, any of them could attach a record in another
         # signer's name (votes, sent from a ballot alone, are not affected).
@@ -2172,30 +2180,31 @@ def process_record(cur, db, plain, owner_address, transaction, height, mined, bl
         # A move request is sent from the NEW address, which acts for no
         # account yet; process_move_request checks its sender itself.
         return process_move_request(cur, db, plain[3:], transaction, height, mined, processing_height)
-    if owner_address:
-        # A record belongs to the address that signed the transaction, not to
-        # an address that merely receives coins from it.
-        retired = []
+    if is_anonymous_vote:
+        logger.info("Anonymous data discovered...analyzing...")
+        return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash, median_time)
+    # A civic record belongs to the address that signed the transaction (vin),
+    # never merely an output recipient — even when all change is routed to a
+    # fresh internal HD address or consumed entirely as transaction fee.
+    retired = []
 
-        def acts_for_someone(address):
-            if is_retired_address(cur, address):
-                retired.append(address)
-                return False
-            return find_user_by_address(cur, address) is not None
+    def acts_for_someone(address):
+        if is_retired_address(cur, address):
+            retired.append(address)
+            return False
+        return find_user_by_address(cur, address) is not None
 
-        author = record_author.record_author(transaction, get_tx_details, acts_for_someone)
-        if author is None:
-            if retired:
-                logger.warning(f"Record in {transaction['txid']} dropped: signed by retired address {', '.join(retired)}")
-            else:
-                logger.info(f"Record in {transaction['txid'][:8]} has no registered signer. Ignoring.")
-            return
-        if author != owner_address:
-            logger.info(f"Record in {transaction['txid'][:8]} credited to its signer {author}, not to {owner_address}")
-        logger.info(f"Transaction initiated by: {author}")
-        return analyze_embedded_data(cur, db, plain, author, transaction['txid'], height, mined, block_hash)
-    logger.info("Anonymous data discovered...analyzing...")
-    return analyze_embedded_anonymous_data(cur, db, plain, transaction, height, mined, block_hash, median_time)
+    author = record_author.record_author(transaction, get_tx_details, acts_for_someone)
+    if author is None:
+        if retired:
+            logger.warning(f"Record in {transaction['txid']} dropped: signed by retired address {', '.join(retired)}")
+        else:
+            logger.info(f"Record in {transaction['txid'][:8]} has no registered signer. Ignoring.")
+        return
+    if owner_address and author != owner_address:
+        logger.info(f"Record in {transaction['txid'][:8]} credited to its signer {author}, not to {owner_address}")
+    logger.info(f"Transaction initiated by: {author}")
+    return analyze_embedded_data(cur, db, plain, author, transaction['txid'], height, mined, block_hash)
 
 
 # Records waiting for their IPFS document

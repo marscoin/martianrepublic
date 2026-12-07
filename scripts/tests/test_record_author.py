@@ -62,6 +62,26 @@ class RecordAuthor(unittest.TestCase):
         tx = {'vin': [{'coinbase': '00'}] + self.spend(('b' * 64, 1), ('b' * 64, 0), ('b' * 64, 1)), 'vout': []}
         self.assertEqual(['CAROL', 'BOB'], rules.signer_addresses(tx, self.get))
 
+    def test_civic_change_routed_to_fresh_internal_hd_address_still_attributes_to_civic_signer(self):
+        # WO-003: civic address ALICE keeps 0.01 MARS dust and routes 4.98 MARS
+        # change to an unregistered fresh internal HD address m/44'/2'/0'/1/7.
+        tx = {
+            'vin': self.spend(('a' * 64, 0)),
+            'vout': [out('ALICE', 0.01), out('INTERNAL_CHANGE_7', 4.98), DATA],
+        }
+        self.assertEqual('ALICE', rules.record_author(tx, self.get, lambda a: a == 'ALICE'))
+
+    def test_zero_change_exact_dust_record_attributes_to_signer(self):
+        # WO-003: exact-fee civic OP_RETURN tx with no non-data value output.
+        tx = {'vin': self.spend(('a' * 64, 0)), 'vout': [DATA]}
+        self.assertEqual('ALICE', rules.record_author(tx, self.get, lambda a: a == 'ALICE'))
+
+    def test_spoofed_largest_output_cannot_impersonate_victim_civic_address(self):
+        # BOB pays ALICE (known citizen) the largest output with an OP_RETURN.
+        tx = {'vin': self.spend(('b' * 64, 0)), 'vout': [out('ALICE', 4.99), DATA]}
+        self.assertIsNone(rules.record_author(tx, self.get, lambda a: a == 'ALICE'))
+        self.assertEqual('BOB', rules.record_author(tx, self.get, lambda a: a in ('ALICE', 'BOB')))
+
 
 if __name__ == '__main__':
     unittest.main()

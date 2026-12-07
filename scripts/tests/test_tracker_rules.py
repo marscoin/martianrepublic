@@ -902,6 +902,34 @@ class Proposals(TrackerTestCase):
         self.assertEqual(self.db.all('SELECT * FROM proposals'), [])
         self.assertEqual(self.feed('PR'), [])
 
+    def test_zero_change_exact_dust_civic_record_attributes_via_vin(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        transaction = {
+            'txid': 'c' * 64,
+            'vin': [{'txid': 'f' * 64, 'vout': 0}],
+            'vout': [{'value': 0, 'scriptPubKey': {'asm': 'OP_RETURN ' + f'PR_{self.CID}'.encode().hex()}}],
+        }
+        tracker.get_tx_details = {'f' * 64: {'vout': [{'value': 0.001, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('author')}}]}}.get
+        tracker.process_transaction(self.db, self.db, transaction, 100, MINED, 'blockhash')
+        self.assertEqual(len(self.feed('PR')), 1)
+        self.assertEqual(self.feed('PR')[0]['address'], A('author'))
+
+    def test_retired_mg_record_is_logged_and_ignored(self):
+        self.user(A('author'), citizen=True, ct_block=10)
+        transaction = {
+            'txid': 'd' * 64,
+            'vin': [{'txid': 'f' * 64, 'vout': 0}],
+            'vout': [
+                {'value': 0.5, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('change')}},
+                {'value': 0, 'scriptPubKey': {'asm': 'OP_RETURN ' + b'MG_legacy'.hex()}},
+            ],
+        }
+        tracker.get_tx_details = {'f' * 64: {'vout': [{'value': 1, 'scriptPubKey': {'asm': 'OP_DUP', 'address': A('author')}}]}}.get
+        with self.assertLogs(tracker.logger, 'INFO') as logs:
+            tracker.process_transaction(self.db, self.db, transaction, 100, MINED, 'blockhash')
+        self.assertIn('retired MG_', ' '.join(logs.output))
+        self.assertEqual(self.feed('MG'), [])
+
 class PlainText(unittest.TestCase):
     @unittest.skipIf(tracker is None, 'tracker dependencies not installed')
     def test_html_is_removed_and_what_is_left_cannot_open_a_tag(self):

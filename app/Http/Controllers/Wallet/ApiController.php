@@ -692,6 +692,7 @@ class ApiController extends Controller
     public function marsUtxoMulti(Request $request)
     {
         $receiver = $request->input('receiver_address');
+        $changeAddress = $request->input('change_address');
         $amount = $request->input('amount');
         $addresses = $request->input('addresses', []);
         $xpub = $request->input('xpub');
@@ -699,6 +700,10 @@ class ApiController extends Controller
         if (! is_string($receiver) || ! AppHelper::isValidMarscoinAddress($receiver)) {
             return response()->json(['error' => 'Missing or invalid receiver_address'], 400);
         }
+        if ($changeAddress !== null && $changeAddress !== '' && (! is_string($changeAddress) || ! AppHelper::isValidMarscoinAddress($changeAddress))) {
+            return response()->json(['error' => 'Invalid change_address'], 400);
+        }
+        $changeAddress = ($changeAddress === '' ? null : $changeAddress);
         if (! is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 1e10) {
             return response()->json(['error' => 'Missing or invalid amount'], 400);
         }
@@ -718,7 +723,7 @@ class ApiController extends Controller
         try {
             // Direct RPC — pass all discovered addresses for multi-UTXO selection
             if (! empty($addresses)) {
-                $result = app(\App\Services\BlockchainRpc::class)->getUtxosForTx($addresses, (float) $amount, $receiver);
+                $result = app(\App\Services\BlockchainRpc::class)->getUtxosForTx($addresses, (float) $amount, $receiver, $changeAddress);
 
                 return response()->json($result);
             }
