@@ -483,7 +483,7 @@ img { max-width: 100%; height: auto; }
     </p>
     <div class="hero-stats fade-up fade-up-d2">
       <div class="hero-stat">
-        <div class="hero-stat-value">23</div>
+        <div class="hero-stat-value">24</div>
         <div class="hero-stat-label">Articles</div>
       </div>
       <div class="hero-stat">
@@ -523,8 +523,8 @@ img { max-width: 100%; height: auto; }
       <div class="path-card fade-up fade-up-d2">
         <div class="path-number">03</div>
         <div class="path-title">Governance &amp; Congress</div>
-        <div class="path-desc">How the Martian Republic governs itself. Proposal tiers, voting mechanics, CoinShuffle privacy, and lessons from Earth's experiments in democracy.</div>
-        <div class="path-meta">5 ARTICLES &bull; ESSENTIAL</div>
+        <div class="path-desc">How the Martian Republic governs itself. Proposal tiers, voting mechanics, CoinShuffle and STARK secret ballots, and lessons from Earth's experiments in democracy.</div>
+        <div class="path-meta">6 ARTICLES &bull; ESSENTIAL</div>
         <a href="/academy/governance-and-voting" class="path-link">Start learning <i class="fa-solid fa-arrow-right"></i></a>
       </div>
       <div class="path-card fade-up fade-up-d3">
@@ -731,9 +731,25 @@ img { max-width: 100%; height: auto; }
         <h3 class="article-title">Post-Quantum Marscoin: How SHA-256 Signatures Future-Proof a Multi-Planetary Ledger</h3>
         <p class="article-excerpt">Why Marscoin v29.0 chose stateless NIST FIPS 205 (SLH-DSA) signatures over lattice schemes, how mars1z addresses and pure-hash HD wallets work, what our December 2026 chain census revealed, and why Stage 1 activates as a soft fork at block 3,642,000.</p>
         <div class="article-meta">
-          <span><i class="fa-solid fa-clock"></i> 18 min read</span>
+          <span><i class="fa-solid fa-clock"></i> 16 min read</span>
           <span><i class="fa-solid fa-calendar"></i> December 2026</span>
           <span><i class="fa-solid fa-signal"></i> Technical</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="/academy/stark-secret-ballots" class="article-card fade-up fade-up-d1">
+      <div class="article-thumb governance" style="background:url('/assets/academy/stark-secret-ballots.jpg') center/cover; font-size:0;">
+        &nbsp;
+      </div>
+      <div class="article-body">
+        <span class="article-tag blockchain">Governance &amp; Cryptography</span>
+        <h3 class="article-title">STARK Secret Ballots: Offline, Quantum-Safe Voting for a Martian Republic</h3>
+        <p class="article-excerpt">Why the Republic is moving from live CoinShuffle mixing to hash-based STARK proofs in v30.0: offline voting from rovers and outposts, full-citizen anonymity sets, zero trusted setup, and permanent quantum-safe ballot secrecy.</p>
+        <div class="article-meta">
+          <span><i class="fa-solid fa-clock"></i> 15 min read</span>
+          <span><i class="fa-solid fa-calendar"></i> December 2026</span>
+          <span><i class="fa-solid fa-signal"></i> Roadmap &bull; v30.0</span>
         </div>
       </div>
     </a>

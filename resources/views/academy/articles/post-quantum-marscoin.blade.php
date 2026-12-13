@@ -821,6 +821,10 @@ img { max-width: 100%; height: auto; }
 <!-- CONTINUE READING -->
 <div class="continue-reading">
   <h3>Continue Learning</h3>
+  <a href="/academy/stark-secret-ballots" class="continue-card">
+    <span class="continue-card-title"><i class="fa-solid fa-user-secret" style="margin-right:8px; color:var(--mr-mars);"></i> STARK Secret Ballots: Offline, Quantum-Safe Voting for a Martian Republic</span>
+    <span class="continue-card-arrow"><i class="fa-solid fa-chevron-right"></i></span>
+  </a>
   <a href="/academy/public-key-cryptography" class="continue-card">
     <span class="continue-card-title"><i class="fa-solid fa-key" style="margin-right:8px; color:var(--mr-cyan);"></i> Public-Key Cryptography: The Mathematics of Trust</span>
     <span class="continue-card-arrow"><i class="fa-solid fa-chevron-right"></i></span>
