@@ -7,7 +7,7 @@
 <meta name="description" content="How Marscoin Core v29.0 brings NIST FIPS 205 hash-based post-quantum signatures (SLH-DSA), mars1z addresses, hash-only HD wallets, and Emergency Rescue indexing to mainnet at block 3,642,000.">
 <meta name="keywords" content="post-quantum cryptography, Marscoin v29, SLH-DSA, SPHINCS+, FIPS 205, mars1z, P2WPQH, Shor algorithm, Grover algorithm, quantum resistance, Martian Republic, blockchain security">
 <meta property="og:title" content="Post-Quantum Marscoin: How SHA-256 Signatures Future-Proof a Multi-Planetary Ledger">
-<meta property="og:description" content="Why Marscoin chose stateless SHA-256 signatures (NIST FIPS 205) over lattice schemes, how mars1z addresses and hash-only HD wallets work, and why Stage 1 activates as a pure soft fork at block 3,642,000.">
+<meta property="og:description" content="Why Marscoin chose stateless SHA-256 signatures (NIST FIPS 205) over lattice schemes, how mars1z addresses and hash-only HD wallets work, and why Stage 1 activates as a soft fork at block 3,642,000.">
 <meta property="og:image" content="https://martianrepublic.org/assets/academy/post-quantum-marscoin.jpg">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://martianrepublic.org/academy/post-quantum-marscoin">
@@ -18,7 +18,7 @@
 <meta name="robots" content="index, follow">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Post-Quantum Marscoin: How SHA-256 Signatures Future-Proof a Multi-Planetary Ledger">
-<meta name="twitter:description" content="Why Marscoin chose stateless SHA-256 signatures (NIST FIPS 205) over lattice schemes, how mars1z addresses and hash-only HD wallets work, and why Stage 1 activates as a pure soft fork at block 3,642,000.">
+<meta name="twitter:description" content="Why Marscoin chose stateless SHA-256 signatures (NIST FIPS 205) over lattice schemes, how mars1z addresses and hash-only HD wallets work, and why Stage 1 activates as a soft fork at block 3,642,000.">
 <meta name="twitter:image" content="https://martianrepublic.org/assets/academy/post-quantum-marscoin.jpg">
 <link rel="icon" type="image/png" href="https://martianrepublic.org/assets/favicon.ico">
 <link rel="canonical" href="https://martianrepublic.org/academy/post-quantum-marscoin">
@@ -550,7 +550,7 @@ img { max-width: 100%; height: auto; }
   <span class="article-tag-hero">Blockchain &amp; Cryptography</span>
   <h1>Post-Quantum Marscoin: How SHA-256 Signatures Future-Proof a Multi-Planetary Ledger</h1>
   <div class="article-hero-meta">
-    <span><i class="fa-solid fa-clock"></i> 18 min read</span>
+    <span><i class="fa-solid fa-clock"></i> 16 min read</span>
     <span><i class="fa-solid fa-calendar"></i> December 2026</span>
     <span><i class="fa-solid fa-signal"></i> Technical</span>
     <span><i class="fa-solid fa-shield-halved"></i> Marscoin Core v29.0</span>
@@ -565,11 +565,11 @@ img { max-width: 100%; height: auto; }
 <!-- ARTICLE BODY -->
 <article class="article-content">
 
-<p>Every institution in the Martian Republic rests on a single foundation: the assumption that only the holder of a private key can sign a transaction on the Marscoin blockchain. Your savings, your civic identity, your congressional ballots, and your timestamped Logbook discoveries all depend on digital signatures remaining unforgeable &mdash; not just this year, but decades from now when a real Martian settlement depends on them.</p>
+<p>Everything in the Martian Republic leans on one simple rule: only the person who holds a private key can sign a Marscoin transaction. Your coins, your civic ID, your ballots in Congress, and your Logbook timestamps all depend on those signatures holding up for decades, long past the day a real settlement starts using them on Mars.</p>
 
-<p>In <strong>Marscoin Core v29.0</strong> (activating on mainnet at buried block height <strong>3,642,000</strong>, projected for <strong>January 11, 2027 UTC</strong>), Marscoin takes a decisive architectural step: adding native, consensus-enforced <strong>post-quantum digital signatures</strong> directly into the protocol as a backward-compatible soft fork. New <code>mars1z&hellip;</code> addresses replace elliptic-curve math with <strong>NIST FIPS 205 SLH-DSA-SHA2-128s</strong> &mdash; a stateless signature scheme whose security rests solely on <strong>SHA-256</strong>.</p>
+<p><strong>Marscoin Core v29.0</strong> activates on mainnet at block <strong>3,642,000</strong>, which should arrive around <strong>January 11, 2027 UTC</strong>. It adds quantum-safe signatures to the chain as a backward-compatible soft fork. New <code>mars1z&hellip;</code> addresses drop elliptic-curve math in favor of <strong>SLH-DSA-SHA2-128s</strong> (NIST <strong>FIPS 205</strong>), a signature scheme built out of <strong>SHA-256</strong> hashes and nothing else.</p>
 
-<p>This essay explains the threat without hype, walks through why hash-based signatures outperform every post-quantum alternative for a long-horizon ledger, unpacks how <code>mars1z&hellip;</code> outputs, pure-hash HD wallets, and Emergency Rescue commitments work under the hood, and shows how citizens should prepare.</p>
+<p>Below we break down what quantum computers can and can't break, why hash-based signatures fit a century-long ledger better than lattice schemes, how <code>mars1z&hellip;</code> addresses and the emergency backup system work inside the code, and what citizens should do next.</p>
 
 <div class="stat-grid">
   <div class="stat-box cyan">
@@ -588,21 +588,21 @@ img { max-width: 100%; height: auto; }
 
 <h2>1. Shor vs. Grover: What Quantum Computers Actually Break</h2>
 
-<p>Popular commentary often blurs two completely different parts of blockchain cryptography: <strong>digital signatures</strong> and <strong>cryptographic hashes</strong>. Understanding the difference explains why Marscoin's upgrade works the way it does.</p>
+<p>News stories about quantum computing tend to lump all cryptography together, which makes the threat sound scarier and fuzzier than it is. A blockchain uses two very different kinds of math: <strong>digital signatures</strong> and <strong>hash functions</strong>. Quantum physics hits them in completely different ways.</p>
 
-<p>As explored in <a href="/academy/public-key-cryptography">Public-Key Cryptography: The Mathematics of Trust</a>, legacy Marscoin transactions use <strong>ECDSA over the <code>secp256k1</code> elliptic curve</strong>. Its security depends on the <em>elliptic-curve discrete logarithm problem</em>: given a public key point <code>Q = d &middot; G</code>, no classical computer can recover the private scalar <code>d</code>. In 1994, mathematician Peter Shor proved that a sufficiently large, fault-tolerant quantum computer can solve that problem in polynomial time &mdash; turning a calculation that would outlive the universe into one measured in minutes or hours.</p>
+<p>As we covered in <a href="/academy/public-key-cryptography">Public-Key Cryptography: The Mathematics of Trust</a>, older Marscoin transactions use <strong>ECDSA</strong> on the <code>secp256k1</code> elliptic curve. The lock relies on one hard problem: if you know a public point <code>Q = d &middot; G</code>, you can't work backward on a normal computer to find the secret number <code>d</code>. In 1994, Peter Shor showed that a large, error-corrected quantum computer can solve that exact problem fast. Given an exposed public key, it could recover the private key in minutes or hours instead of billions of years.</p>
 
-<p>Cryptographic hash functions like <strong>SHA-256</strong> behave completely differently. They have no algebraic group structure for Shor's algorithm to exploit. The best known quantum attack against an unstructured hash function is <strong>Grover's algorithm</strong>, which offers at most a <em>quadratic</em> speedup. Finding a preimage for a 256-bit hash still requires roughly <code>2<sup>128</sup></code> sequential quantum operations &mdash; far beyond physical feasibility even for mature quantum hardware.</p>
+<p>Hash functions like <strong>SHA-256</strong> don't have that kind of algebraic shortcut. The strongest known quantum attack on a plain hash function is <strong>Grover's algorithm</strong>, and it only gives a square-root speedup. Reversing a 256-bit hash still takes on the order of <code>2<sup>128</sup></code> sequential quantum steps, which stays well out of reach even for mature quantum machines.</p>
 
 <div class="callout">
-  <p><strong>The core asymmetry of quantum cryptography:</strong> Elliptic curves (<code>secp256k1</code>) break exponentially under Shor's algorithm whenever a public key is known. SHA-256 loses at most half its bit-length under Grover's algorithm, leaving 256-bit digests firmly in the realm of unbreakable physics.</p>
+  <p><strong>The core split:</strong> Elliptic curves (<code>secp256k1</code>) collapse once a large quantum computer sees your public key. SHA-256 takes a square-root haircut under Grover's algorithm and still stays safe.</p>
 </div>
 
-<p>That asymmetry immediately answers a second question: <em>are existing Marscoin addresses already exposed?</em> Not all of them equally. On a Bitcoin-derived chain, a legacy <code>P2PKH</code> address (<code>M&hellip;</code>) or native SegWit <code>P2WPKH</code> address (<code>mars1q&hellip;</code>) actually publishes a <em>hash</em> of the public key, not the public key itself. Until you spend from that address, an attacker looking at the ledger sees only the hash. The moment you spend from it, however, your spending transaction places the raw public key permanently on the blockchain. If you ever receive new coins at that same address afterward &mdash; or if you hold very old <code>P2PK</code> outputs where the public key sat directly in the locking script &mdash; that public key is exposed at rest forever.</p>
+<p>That split also tells us which existing coins are most exposed. A normal <code>M&hellip;</code> address (<code>P2PKH</code>) or SegWit <code>mars1q&hellip;</code> address (<code>P2WPKH</code>) does not put your public key on the blockchain when someone pays you; it only records a hash of that key. As long as you never spend from that address, an attacker has nothing to feed into Shor's algorithm. The moment you spend, though, your wallet has to publish the raw public key so nodes can check your signature. If you keep reusing that address afterward, or if you still hold early <code>P2PK</code> coins where the public key sat in the open from day one, that key is visible on the chain forever.</p>
 
-<h2>2. What Our December 2026 Chain Census Revealed</h2>
+<h2>2. What Our December 2026 Chain Census Found</h2>
 
-<p>Rather than guessing about exposure, the Marscoin Foundation audited the entire live UTXO set and every single historical block up to height <strong>3,618,648</strong> (December 8, 2026 &mdash; 456,670 unspent outputs totaling 39,498,166.23 MARS across 3,967,179 transactions).</p>
+<p>Instead of guessing how many coins sit on exposed keys, the Marscoin Foundation scanned the live UTXO set and all blocks up to height <strong>3,618,648</strong> (December 8, 2026). At that block, the chain held 456,670 unspent outputs worth 39,498,166.23 MARS across 3,967,179 historical transactions.</p>
 
 <table class="compare-table">
 <thead>
@@ -639,25 +639,25 @@ img { max-width: 100%; height: auto; }
 </tbody>
 </table>
 
-<p>The headline finding is unambiguous: <strong>46.09% of all Marscoin</strong> sits on exposed public keys, and almost all of that exposure comes from address reuse &mdash; not early <code>P2PK</code> blocks. Even before post-quantum outputs activate, good wallet hygiene cuts exposure dramatically. In the Martian Republic specifically, separating a citizen's low-balance <strong>civic identity address</strong> (which intentionally signs repeated governance actions) from their <strong>savings treasury</strong> ensures that public participation never leaves large balances sitting behind a revealed elliptic-curve key.</p>
+<p>The numbers are blunt: <strong>46.09% of all Marscoin</strong> sits on exposed public keys, and almost all of it came from reusing old addresses rather than early <code>P2PK</code> mining. Good habits already matter today. In the Martian Republic, keeping a low-balance <strong>civic address</strong> for public votes and endorsements separate from your <strong>savings wallet</strong> means participating in governance never exposes your main balance.</p>
 
-<p>But hygiene alone is not a complete defense. The instant you broadcast a spend from even an unrevealed legacy address, its public key enters the mempool while waiting for confirmation. True quantum safety requires signatures that remain unforgeable <em>even when the public key is wide open in plain sight</em>.</p>
+<p>Still, good habits only take you halfway. The second you spend even a fresh legacy address, its public key sits in the mempool while waiting for a block. Real protection requires a signature scheme that stays unforgeable even when your public key is printed in plain sight.</p>
 
-<h2>3. Why SLH-DSA (NIST FIPS 205) Beats Every Alternative</h2>
+<h2>3. Why SLH-DSA (NIST FIPS 205) Fits Marscoin Best</h2>
 
-<p>Between 2016 and 2024, the U.S. National Institute of Standards and Technology (NIST) ran a multi-year global cryptographic competition to standardize post-quantum digital signatures. Three distinct families emerged: <strong>lattice-based schemes</strong> (ML-DSA / Dilithium and FN-DSA / Falcon), <strong>stateful hash-based trees</strong> (XMSS and LMS), and <strong>stateless hash-based signatures</strong> (<strong>SLH-DSA</strong>, formerly SPHINCS+, standardized as <strong>FIPS 205</strong>).</p>
+<p>From 2016 to 2024, NIST ran an open worldwide contest to standardize post-quantum signatures. Three families came out of it: <strong>lattice schemes</strong> (ML-DSA / Dilithium and FN-DSA / Falcon), <strong>stateful hash trees</strong> (XMSS and LMS), and <strong>stateless hash signatures</strong> (<strong>SLH-DSA</strong>, formerly SPHINCS+, published as <strong>FIPS 205</strong>).</p>
 
-<p>For a general-purpose website TLS certificate that expires in 90 days, small lattice signatures are a great fit. For a sovereign blockchain ledger intended to secure wealth and constitutional records across a century &mdash; potentially across two planets &mdash; the engineering priorities are very different.</p>
+<p>A website certificate expires in ninety days, so small lattice signatures make plenty of sense on the web. A planetary ledger has to protect money and civic records across a hundred years, where a surprise mathematical break would be catastrophic.</p>
 
 <table class="compare-table">
 <thead>
 <tr>
   <th>Signature Scheme</th>
-  <th>Hardness Assumption</th>
+  <th>Security Basis</th>
   <th>Stateless?</th>
   <th>Pubkey</th>
   <th>Signature</th>
-  <th>Verdict for Marscoin</th>
+  <th>Fit for Marscoin</th>
 </tr>
 </thead>
 <tbody>
@@ -675,7 +675,7 @@ img { max-width: 100%; height: auto; }
   <td class="mono">Yes</td>
   <td class="mono">1,312 B</td>
   <td class="mono">2,420 B</td>
-  <td>Compact, but introduces structured lattice assumptions</td>
+  <td>Compact, but depends on newer lattice math</td>
 </tr>
 <tr>
   <td class="system-name">FN-DSA (Falcon, draft FIPS 206)</td>
@@ -683,7 +683,7 @@ img { max-width: 100%; height: auto; }
   <td class="mono">Yes</td>
   <td class="mono">897 B</td>
   <td class="mono">~666 B</td>
-  <td>Smallest PQ sig, but delicate floating-point signing</td>
+  <td>Smallest PQ sig, but tricky floating-point signing</td>
 </tr>
 <tr>
   <td class="system-name">XMSS / LMS</td>
@@ -691,7 +691,7 @@ img { max-width: 100%; height: auto; }
   <td class="mono" style="color:var(--mr-red);">No (stateful)</td>
   <td class="mono">~64 B</td>
   <td class="mono">~2.5 KB</td>
-  <td>Catastrophic key loss if an old wallet backup is restored</td>
+  <td>Restoring an old backup can wreck the private key</td>
 </tr>
 <tr class="mr-highlight">
   <td class="system-name" style="color:var(--mr-cyan);">SLH-DSA-SHA2-128s (FIPS 205)</td>
@@ -699,26 +699,26 @@ img { max-width: 100%; height: auto; }
   <td class="mono" style="color:var(--mr-green);"><strong>Yes</strong></td>
   <td class="mono"><strong>32 B</strong></td>
   <td class="mono"><strong>7,857 B</strong></td>
-  <td><strong>Selected for Marscoin v29.0 &mdash; minimal assumptions, backup-safe</strong></td>
+  <td><strong>Chosen for v29.0 &mdash; minimal assumptions, backup-safe</strong></td>
 </tr>
 </tbody>
 </table>
 
-<p>Marscoin Core <code>v29.0</code> enforces an explicit consensus policy: <strong>post-quantum consensus signatures are restricted exclusively to hash-based schemes</strong>. Three concrete advantages drove that decision:</p>
+<p>Marscoin Core <code>v29.0</code> locks post-quantum consensus to hash-based signatures only, for three practical reasons:</p>
 
 <ul>
-  <li><strong>Zero new mathematical bets.</strong> Structured lattice cryptography has survived serious scrutiny, but several high-profile NIST candidates from alternative families (such as Rainbow and SIKE) fell to classical mathematical attacks during the competition itself. SLH-DSA introduces <em>no</em> algebraic trapdoor whatsoever. Its security reduces mathematically to the preimage and collision resistance of <strong>SHA-256</strong> &mdash; a primitive already battle-tested for decades and already trusted to chain every block in the ledger.</li>
-  <li><strong>Completely stateless backups.</strong> Stateful hash-based schemes (XMSS/LMS) track a one-time signature counter. If a citizen restores a wallet backup from a week ago and signs a new transaction with a previously used leaf index, an attacker can forge arbitrary signatures from that key. SLH-DSA uses a hypertree of Merkle trees and few-time FORS signatures so every spend is statistically independent &mdash; meaning a paper seed phrase or encrypted <code>wallet.dat</code> behaves safely just as users expect.</li>
-  <li><strong>Unconditionally vendored, zero external crypto dependencies.</strong> Every Marscoin Core <code>v29.0</code> node compiles a pinned, 14-file pure-C implementation of <code>slhdsa-c</code> directly into the consensus binary, checked byte-for-byte against upstream SHA-256 digests in CI. There is no optional library toggle and no risk of two nodes disagreeing over a block because they linked different system crypto packages.</li>
+  <li><strong>No new math to gamble on.</strong> Lattice schemes have held up well so far, yet several rival NIST finalists from algebraic families (including Rainbow and SIKE) fell to classical attacks right in the middle of the contest. SLH-DSA has no algebraic trapdoor at all. Its security reduces directly to <strong>SHA-256</strong>, the same hash function that has guarded Bitcoin and Marscoin blocks for over a decade.</li>
+  <li><strong>Normal backups work safely.</strong> Stateful hash trees like XMSS require a wallet to remember which one-time leaf it used last. Restore a week-old backup, sign once with a repeated leaf, and an attacker can forge transactions from that key. SLH-DSA stacks Merkle trees and few-time FORS signatures so each spend stands on its own. Your paper seed phrase and encrypted <code>wallet.dat</code> are safe to restore.</li>
+  <li><strong>Built into every binary with zero outside crypto packages.</strong> Every <code>v29.0</code> node compiles fourteen pinned C files from <code>slhdsa-c</code> directly into the daemon, and CI checks each file against upstream SHA-256 digests. There is no optional library switch, so two nodes can never split over a mismatch in system crypto packages.</li>
 </ul>
 
 <div class="callout green">
-  <p><strong>The trade-off, honestly stated:</strong> SLH-DSA-SHA2-128s signatures are <strong>7,856 bytes</strong> (7,857 bytes with Marscoin's 1-byte parameter-set header) &mdash; roughly 100&times; larger than a 72-byte ECDSA signature. Under SegWit's 4:1 witness discount, a typical single-input <code>mars1z&hellip;</code> spend weighs ~2,100 virtual bytes. On a chain producing 123-second blocks with 4,000,000 weight units of capacity, that comfortably supports hundreds of post-quantum transactions per block from day one &mdash; with zero hard fork required.</p>
+  <p><strong>What it costs in bytes:</strong> An SLH-DSA-SHA2-128s signature is <strong>7,856 bytes</strong> (7,857 bytes with Marscoin's 1-byte version tag), roughly 100 times larger than an ECDSA signature. Because SegWit counts witness data at one-quarter weight, a typical single-input <code>mars1z&hellip;</code> spend uses about 2,100 virtual bytes. With 123-second blocks and 4,000,000 weight units of room, mainnet can confirm hundreds of quantum-safe spends per block without a hard fork.</p>
 </div>
 
 <h2>4. Inside <code>mars1z&hellip;</code> Outputs and Hash-Only HD Wallets</h2>
 
-<p>Choosing the signature algorithm is only half the engineering problem. How that signature plugs into addresses, transaction digests, and wallet key hierarchies determines whether the protocol stays clean for the next fifty years.</p>
+<p>Picking a strong signature scheme is only half the job. Addresses, transaction hashing, and key derivation all have to match, or elliptic curves sneak back in through the side door.</p>
 
 <div class="protocol-flow">
   <div class="flow-title">Marscoin v29.0 Post-Quantum Stack (Zero Elliptic Curves End-to-End)</div>
@@ -751,71 +751,69 @@ img { max-width: 100%; height: auto; }
 
 <div class="step-card">
   <div class="step-number">01</div>
-  <h4>Witness Version 2 (<code>P2WPQH</code>) &amp; Algorithm Agility</h4>
-  <p>A post-quantum output uses native SegWit witness version 2 encoded in BIP-350 Bech32m, which places the character <code>z</code> directly after the separator to create <code>mars1z&hellip;</code> addresses (and <code>mqt1z&hellip;</code> on the <code>marsqnet</code> test network). On-chain, the locking script is simply <code>OP_2 &lt;32-byte program&gt;</code>, where the program is <code>SHA256(param_set_id || public_key)</code>.</p>
+  <h4>Witness Version 2 (<code>P2WPQH</code>) and Room to Upgrade Later</h4>
+  <p>A quantum-safe address uses SegWit witness version 2 encoded in BIP-350 Bech32m. In Bech32m, version 2 maps to the letter <code>z</code> right after the separator, which gives <code>mars1z&hellip;</code> on mainnet and <code>mqt1z&hellip;</code> on the <code>marsqnet</code> test network. On-chain, the output is just <code>OP_2</code> followed by a 32-byte hash of the version tag and public key: <code>SHA256(param_set_id || public_key)</code>.</p>
   <div class="step-detail">scriptPubKey: 0x52 0x20 &lt;SHA256(0x01 || 32-byte SLH-DSA pubkey)&gt;</div>
 </div>
 
-<p>Hashing the 1-byte parameter-set ID right inside the 32-byte witness program achieves two quiet wins: the public key remains hidden at rest until spend time, and Marscoin can introduce stronger hash-based parameter sets (for example, 192-bit or 256-bit SLH-DSA variants) in future soft forks without ever needing a new address prefix.</p>
+<p>Packing the 1-byte parameter ID inside that 32-byte hash gives two advantages. Your public key stays hidden until you spend, and Marscoin can add stronger hash-based parameter sets (such as 192-bit or 256-bit SLH-DSA) later on without changing the <code>mars1z&hellip;</code> address format.</p>
 
 <div class="step-card mars">
   <div class="step-number">02</div>
-  <h4>Clean Witness Framing &amp; <code>SignatureHashPQ</code></h4>
-  <p>Spending a <code>mars1z&hellip;</code> output requires an exact three-item witness stack: the signature payload (<code>0x01 || 7,856-byte signature</code> plus an optional non-zero BIP-341 sighash flag), the 1-byte parameter-set ID, and the 32-byte public key. Nodes verify the hash commitment first (a single cheap SHA-256 check) before running SLH-DSA verification against a clean, domain-separated digest (<code>SignatureHashPQ</code>) that commits to all input amounts and scriptPubKeys and eliminates legacy quirks like Bitcoin's out-of-range <code>SIGHASH_SINGLE</code> bug.</p>
+  <h4>Three-Item Witness Stack and <code>SignatureHashPQ</code></h4>
+  <p>To spend a <code>mars1z&hellip;</code> coin, the wallet supplies three items in the witness: the signature payload (<code>0x01</code> plus the 7,856-byte signature and an optional non-zero sighash byte), the 1-byte parameter ID, and the 32-byte public key. A node checks the cheap SHA-256 commitment first. Only if that matches does it verify the SLH-DSA signature over <code>SignatureHashPQ</code>, a fresh digest format that commits to all input amounts and scripts and drops old Bitcoin quirks like the out-of-range <code>SIGHASH_SINGLE</code> bug.</p>
   <div class="step-detail">Witness Stack: [ 0x01 || sig_bytes (7856 B) || optional_sighash ] [ 0x01 ] [ pubkey (32 B) ]</div>
 </div>
 
 <div class="step-card green">
   <div class="step-number">03</div>
-  <h4>Pure Hash-Based HD Derivation (<code>wpq()</code>, SLIP-44 <code>107'</code>)</h4>
-  <p>A subtle trap in naive post-quantum wallet designs is deriving quantum keys from a standard BIP-32 elliptic-curve HD tree. Marscoin <code>v29.0</code> avoids that completely with a dedicated <strong>hash-only HD tree</strong> using <code>HMAC-SHA512</code> and <code>HKDF-Expand-SHA512</code> under hardened-only derivation paths on SLIP-44 coin type <code>107'</code> (Marscoin). Wallets describe these accounts with top-level <code>wpq(mpqprv1&hellip;)</code> descriptors &mdash; meaning not a single elliptic-curve operation exists anywhere between your wallet seed and your on-chain signature.</p>
+  <h4>Pure-Hash HD Wallets (<code>wpq()</code>, SLIP-44 <code>107'</code>)</h4>
+  <p>Standard HD wallets derive child keys with BIP-32 elliptic-curve math. If a post-quantum wallet kept BIP-32 underneath, elliptic curves would still sit inside its key tree. Marscoin <code>v29.0</code> builds a separate <strong>hash-only HD tree</strong> out of <code>HMAC-SHA512</code> and <code>HKDF-Expand-SHA512</code> using hardened paths under SLIP-44 coin type <code>107'</code>. Wallets store these accounts as <code>wpq(mpqprv1&hellip;)</code> descriptors, so elliptic-curve math is gone from the entire chain of custody between your seed and your signature.</p>
   <div class="step-detail">Path: m / 107' / account' / branch' / index' &rarr; 48-byte SLH-DSA seed (pure HMAC/HKDF-SHA512)</div>
 </div>
 
-<h2>5. The Built-In Emergency Rescue Lifeboat (<code>MRC v1</code>)</h2>
+<h2>5. The Emergency Backup Plan (<code>MRC v1</code> and <code>MRR v1</code>)</h2>
 
-<p>Activating <code>mars1z&hellip;</code> gives every active holder a quantum-safe vault. Yet responsible protocol design also asks the hardest tail-risk question: <em>what if quantum computing leaps ahead unexpectedly before everyone has migrated, or while coins sit in deep cold storage?</em></p>
+<p>Once block <code>3,642,000</code> passes, active holders can move right to <code>mars1z&hellip;</code> with a normal transaction. Good engineering also plans for the worst-case surprise: what if coins sit idle in deep cold storage for years, and quantum hardware matures far faster than scientists expect?</p>
 
-<p>To prepare for that scenario without rushing a brittle emergency patch under pressure, <code>v29.0</code> activates consensus indexing for <strong>Emergency Rescue commitments (<code>MRC v1</code>)</strong> at the same height <code>3,642,000</code>.</p>
-
-<p>The mechanism uses a classic <strong>commit-then-reveal</strong> proof structure:</p>
+<p>Marscoin's <strong>Emergency Rescue</strong> system works like a <strong>sealed notary envelope paired with a fire extinguisher behind glass</strong>. Starting at block <code>3,642,000</code>, nodes index optional rescue commitments (<code>MRC v1</code>) on-chain, while the actual emergency spend switch stays locked shut.</p>
 
 <ol>
-  <li><strong>Pre-emptive Commitment (<code>MRC v1</code>):</strong> A holder who still controls a legacy wallet (or BIP-32 seed) can optionally publish a compact 103-byte <code>OP_RETURN</code> record carrying three 32-byte cryptographic commitments: an Account ID (<code>AID</code>), a Secret-to-Destination Proof (<code>SDP</code>), and a Merkle root (<code>R</code>) over pre-built rescue transactions paying a <code>mars1z&hellip;</code> address. Every commitment burns at least <code>0.01 MARS</code> to prevent chain spam. Nothing secret is revealed on-chain.</li>
-  <li><strong>Deterministic Indexing:</strong> Full nodes maintain a compact, reorg-safe LevelDB index (<code>rescue/</code>) of all active <code>MRC v1</code> commitments from block <code>3,642,000</code> onward, enforcing maturity (<code>D = 720</code> blocks, ~1 sol) and expiry windows (<code>E = 63,000</code> blocks).</li>
-  <li><strong>Disarmed in Normal Operation (<code>H_bg = 0</code>):</strong> Crucially, the break-glass reveal path (<code>MRR v1</code>) &mdash; which would allow a committed owner to sweep coins by proving knowledge of their pre-quantum derivation secret without an ECDSA signature &mdash; is <strong>permanently disarmed</strong> (<code>nBreakGlassHeight = 0</code>) in all standard releases. It cannot move a single coin unless the community ever explicitly ratifies and ships an emergency break-glass activation height.</li>
+  <li><strong>Sealing the receipt (<code>MRC v1</code>):</strong> While your legacy keys are still safe, you can post a 103-byte <code>OP_RETURN</code> record holding three 32-byte hashes: an Account ID (<code>AID</code>), a Secret-to-Destination Proof (<code>SDP</code>), and a Merkle root (<code>R</code>) covering pre-built sweep transactions that pay your <code>mars1z&hellip;</code> address. Each receipt burns at least <code>0.01 MARS</code> so spammers can't flood the chain, and nothing secret is exposed.</li>
+  <li><strong>Tracking active receipts:</strong> Full nodes keep a reorg-safe LevelDB index (<code>rescue/</code>) of these commitments from block <code>3,642,000</code> onward, with a maturity wait of <code>D = 720</code> blocks (about one Martian sol) and an expiry window of <code>E = 63,000</code> blocks.</li>
+  <li><strong>Locked shut by default (<code>H_bg = 0</code>):</strong> The break-glass reveal spend (<code>MRR v1</code>) &mdash; which would let a committed owner sweep old coins by proving knowledge of their pre-quantum derivation secret without an ECDSA signature &mdash; is turned off (<code>nBreakGlassHeight = 0</code>) in all standard releases. It can never move a coin unless a real quantum emergency hits and the community explicitly ships an activation height to break the glass.</li>
 </ol>
 
 <div class="callout amber">
-  <p><strong>Insurance you hope never to file a claim on:</strong> Under normal conditions, holders simply migrate directly to <code>mars1z&hellip;</code> using standard transactions. Emergency Rescue exists so that even in a worst-case cryptographic surprise, the Marscoin protocol already has a tested, audited, commit-reveal escape hatch built into the chain's history.</p>
+  <p><strong>A spare parachute for cold storage:</strong> Most people won't ever need Emergency Rescue because sending coins directly to <code>mars1z&hellip;</code> after block <code>3,642,000</code> is simpler. The commitment index is built in now so that if a crisis ever arrives, the escape hatch is already audited and recorded in the ledger's history.</p>
 </div>
 
-<h2>6. Why a Two-Stage Upgrade Beats a Rush Hard Fork</h2>
+<h2>6. Why Two Stages Beat a Rushed Hard Fork</h2>
 
-<p>Readers of <a href="/academy/scrypt-vs-randomx">Scrypt vs RandomX: The Mining Algorithm Debate for Mars</a> know that Marscoin's long-term vision also explores CPU-egalitarian RandomX mining and Adaptive Block Weight Limits (ABWL) for a future Martian colony. In fact, both RandomX v2 and ABWL are already implemented and running live on Marscoin's <code>marsqnet</code> post-quantum test network.</p>
+<p>If you've read <a href="/academy/scrypt-vs-randomx">Scrypt vs RandomX: The Mining Algorithm Debate for Mars</a>, you know Marscoin also plans for CPU-friendly RandomX mining and Adaptive Block Weight Limits (ABWL) when a Martian colony has to mine on general-purpose computers. Both RandomX v2 and ABWL are already written and running live on our <code>marsqnet</code> test network.</p>
 
-<p>So why did <code>v29.0</code> intentionally keep mainnet on merged-mined Scrypt and ship post-quantum cryptography as a <strong>pure Stage 1 soft fork</strong> first?</p>
+<p>Why did <code>v29.0</code> leave mainnet on merged-mined Scrypt and ship post-quantum cryptography first as a <strong>Stage 1 soft fork</strong>?</p>
 
 <ul>
-  <li><strong>Zero forced disruption for exchanges, pools, and holders.</strong> A soft fork lets every upgraded node enforce <code>mars1z&hellip;</code> consensus rules immediately at block <code>3,642,000</code> while remaining 100% compatible with existing merged-mining infrastructure and legacy addresses.</li>
-  <li><strong>Security stays anchored to Litecoin's Scrypt hashrate today.</strong> As the Academy's mining analysis concluded, borrowed Scrypt security protects Earth-era transactions, votes, and citizenship records at minimal cost while Marscoin's community grows.</li>
-  <li><strong>Separating cryptography from consensus politics.</strong> Hard-forking mining algorithms or dynamic block limits deserves deliberate, unhurried community review and governance debate. Securing holders against quantum risk should never be held hostage to those debates.</li>
+  <li><strong>No disruption to exchanges, pools, or holders.</strong> A soft fork turns on <code>mars1z&hellip;</code> rules at block <code>3,642,000</code> while staying compatible with merged-mined Scrypt blocks and every existing <code>M&hellip;</code> and <code>mars1q&hellip;</code> address.</li>
+  <li><strong>Borrowed Scrypt security stays in place.</strong> While Marscoin is still operating from Earth, merged mining with Litecoin and Dogecoin protects transactions, ballots, and citizenship records at almost zero extra cost.</li>
+  <li><strong>Cryptography shouldn't wait on hard-fork politics.</strong> Changing mining algorithms or dynamic block sizes deserves patient public debate in Congress and across the community. Quantum protection doesn't need to wait for that debate to finish.</li>
 </ul>
 
-<p>Stage 1 (<code>v29.0</code>) delivers the full cryptographic shield cleanly &mdash; along with <code>BIP34</code> coinbase-height enforcement and pure-integer DarkGravityWave v2 arithmetic verified bit-identical across x86-64 and ARM64 CPUs &mdash; while keeping Stage 2 options battle-tested on <code>marsqnet</code> for when the Republic is ready to deliberate on them.</p>
+<p>Stage 1 (<code>v29.0</code>) also turns on <code>BIP34</code> block-height tags in coinbase transactions at height <code>3,642,000</code> and replaces legacy floating-point math in old DarkGravityWave v2 blocks (<code>120,000&ndash;125,998</code>) with exact integer math that produces identical results on Linux x86-64 and Apple Silicon ARM64. Stage 2 features remain live on <code>marsqnet</code> for testing until the community decides whether and when to adopt them.</p>
 
-<h2>7. What Martian Citizens Should Do</h2>
+<h2>7. What Citizens Should Do Next</h2>
 
-<p>You do not need to rush, panic, or stop using the Martian Republic. Here is the calm, practical sequence for every citizen and node operator:</p>
+<p>Nobody needs to panic or pause activity in the Martian Republic. The rollout follows three simple steps:</p>
 
 <ol>
-  <li><strong>Today (before block <code>3,642,000</code>):</strong> Keep your savings separate from your active civic address, and avoid reusing legacy addresses for new deposits. Do <em>not</em> attempt to send coins to a <code>mars1z&hellip;</code> address before activation &mdash; updated wallets block pre-activation <code>mars1z&hellip;</code> outputs automatically so coins can never land in an unactivated output.</li>
-  <li><strong>Before January 11, 2027 (Node Operators, Pools &amp; Exchanges):</strong> Upgrade <code>marscoind</code> to <strong>Marscoin Core v29.0</strong> from the <a href="https://github.com/marscoin/marscoin/tree/29.x" target="_blank" rel="noopener"><code>29.x</code> release branch</a>. Existing Scrypt AuxPoW calls and legacy address workflows continue seamlessly.</li>
-  <li><strong>After block <code>3,642,000</code> activates:</strong> Update your wallet &mdash; Marscoin Core Qt, Electrum-Mars, or the Martian Republic mobile app (MarsWallet) &mdash; verify your seed backup, and use the built-in <strong>Upgrade to Quantum-Safe (<code>mars1z&hellip;</code>)</strong> tool to sweep legacy savings into post-quantum addresses in clean, civic-reserve-safe batches on your own timetable.</li>
+  <li><strong>Before block <code>3,642,000</code>:</strong> Keep savings separate from your active civic address, and stop reusing legacy addresses for new deposits. Don't try to send coins to a <code>mars1z&hellip;</code> address before activation; updated wallets block pre-activation <code>mars1z&hellip;</code> sends automatically so coins can't land in an unactivated output.</li>
+  <li><strong>Before January 11, 2027 (Node Operators, Pools, Exchanges):</strong> Update <code>marscoind</code> to <strong>Marscoin Core v29.0</strong> from the <a href="https://github.com/marscoin/marscoin/tree/29.x" target="_blank" rel="noopener"><code>29.x</code> branch</a>. Existing Scrypt AuxPoW calls and legacy address tools keep working without changes.</li>
+  <li><strong>After block <code>3,642,000</code> activates:</strong> Update Marscoin Core Qt, Electrum-Mars, or the Martian Republic mobile app (MarsWallet). Check your seed backup, then use the built-in migration tool to sweep legacy savings into <code>mars1z&hellip;</code> addresses at your own pace while leaving your civic reserve intact.</li>
 </ol>
 
 <blockquote>
-  <p>A civilization on Mars cannot wait for an emergency to replace the locks on its vault. By grounding Marscoin's signatures in pure SHA-256 and shipping them quietly years ahead of need, the ledger becomes something rarer than fast or fashionable: built to last.</p>
+  <p>A settlement on Mars can't wait for a crisis to swap the locks on its vault. Grounding Marscoin's signatures in plain SHA-256 years before quantum machines arrive turns a looming risk into routine maintenance.</p>
 </blockquote>
 
 </article>
