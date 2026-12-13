@@ -483,7 +483,7 @@ img { max-width: 100%; height: auto; }
     </p>
     <div class="hero-stats fade-up fade-up-d2">
       <div class="hero-stat">
-        <div class="hero-stat-value">21</div>
+        <div class="hero-stat-value">23</div>
         <div class="hero-stat-label">Articles</div>
       </div>
       <div class="hero-stat">
@@ -516,8 +516,8 @@ img { max-width: 100%; height: auto; }
       <div class="path-card fade-up fade-up-d1">
         <div class="path-number">02</div>
         <div class="path-title">Blockchain &amp; Marscoin</div>
-        <div class="path-desc">How blockchains work, why they matter for governance, the history of Marscoin, HD wallets, IPFS, and cryptographic identity.</div>
-        <div class="path-meta">6 ARTICLES &bull; TECHNICAL</div>
+        <div class="path-desc">How blockchains work, why they matter for governance, the history of Marscoin, post-quantum cryptography, HD wallets, IPFS, and cryptographic identity.</div>
+        <div class="path-meta">7 ARTICLES &bull; TECHNICAL</div>
         <a href="/academy/what-is-a-blockchain" class="path-link">Start learning <i class="fa-solid fa-arrow-right"></i></a>
       </div>
       <div class="path-card fade-up fade-up-d2">
@@ -722,6 +722,22 @@ img { max-width: 100%; height: auto; }
     <p class="section-desc">In-depth explorations of the systems, science, and philosophy behind the Martian Republic.</p>
 
     <!-- LIVE ARTICLE -->
+    <a href="/academy/post-quantum-marscoin" class="article-card fade-up">
+      <div class="article-thumb blockchain" style="background:url('/assets/academy/post-quantum-marscoin.jpg') center/cover; font-size:0;">
+        &nbsp;
+      </div>
+      <div class="article-body">
+        <span class="article-tag blockchain">Blockchain &amp; Cryptography</span>
+        <h3 class="article-title">Post-Quantum Marscoin: How SHA-256 Signatures Future-Proof a Multi-Planetary Ledger</h3>
+        <p class="article-excerpt">Why Marscoin v29.0 chose stateless NIST FIPS 205 (SLH-DSA) signatures over lattice schemes, how mars1z addresses and pure-hash HD wallets work, what our December 2026 chain census revealed, and why Stage 1 activates as a soft fork at block 3,642,000.</p>
+        <div class="article-meta">
+          <span><i class="fa-solid fa-clock"></i> 18 min read</span>
+          <span><i class="fa-solid fa-calendar"></i> December 2026</span>
+          <span><i class="fa-solid fa-signal"></i> Technical</span>
+        </div>
+      </div>
+    </a>
+
     <a href="/academy/governance-and-voting" class="article-card fade-up">
       <div class="article-thumb governance" style="background:url('/assets/academy/congress-chamber-1.jpg') center/cover; font-size:0;">
         &nbsp;

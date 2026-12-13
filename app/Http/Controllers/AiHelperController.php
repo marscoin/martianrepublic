@@ -32,6 +32,7 @@ Academy articles:
 - /academy/mars-timekeeping — sols, MTC, Darian calendar
 - /academy/the-public-good — political philosophy
 - /academy/atomic-swap-market-makers — atomic swaps, market makers, the live MARS/BTC maker at swaps.marscoin.org
+- /academy/post-quantum-marscoin — Marscoin v29.0 post-quantum upgrade (SLH-DSA / FIPS 205, mars1z addresses, block 3,642,000, Emergency Rescue)
 
 Rules:
 - Keep answers under 150 words unless asked for detail
