@@ -739,7 +739,7 @@ img { max-width: 100%; height: auto; }
     </a>
 
     <a href="/academy/stark-secret-ballots" class="article-card fade-up fade-up-d1">
-      <div class="article-thumb governance" style="background:url('/assets/academy/stark-secret-ballots.jpg') center/cover; font-size:0;">
+      <div class="article-thumb governance" style="background:url('/assets/academy/stark-secret-ballots.jpg?v=2') center/cover; font-size:0;">
         &nbsp;
       </div>
       <div class="article-body">

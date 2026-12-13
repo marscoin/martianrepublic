@@ -433,6 +433,26 @@ img { max-width: 100%; height: auto; }
   font-size: 11.5px;
 }
 
+/* ---- Inline Article Image ---- */
+.article-image {
+  margin: 36px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--mr-border);
+}
+.article-image img {
+  width: 100%;
+  display: block;
+}
+.article-image-caption {
+  padding: 12px 16px;
+  background: var(--mr-surface);
+  font-family: var(--mr-font-mono);
+  font-size: 12px;
+  color: var(--mr-text-faint);
+  line-height: 1.5;
+}
+
 /* ---- Blockquote ---- */
 .article-content blockquote {
   border-left: 3px solid var(--mr-mars);
@@ -559,7 +579,7 @@ img { max-width: 100%; height: auto; }
 
 <!-- FULL-BLEED HERO IMAGE -->
 <div class="article-hero-image">
-  <img src="/assets/academy/stark-secret-ballots.jpg" alt="A solitary Martian research dome and rover on a crimson crater rim beaming a cyan geometric cryptographic proof across the canyon toward a distant civic hall">
+  <img src="/assets/academy/stark-secret-ballots.jpg?v=2" alt="A subterranean Martian voting hall carved from rust-red regolith with frosted teal voting alcoves, a dark bronze and smoked-glass ballot urn, and a circular arch opening onto Martian canyon cliffs">
 </div>
 
 <!-- ARTICLE BODY -->
@@ -671,6 +691,11 @@ img { max-width: 100%; height: auto; }
 <p>To vote on Proposal #42, you walk into a private booth and generate two things: a <strong>single-use serial number</strong> made by scrambling your secret key together with the number "42," and a <strong>mathematical certificate</strong> (the STARK proof) proving three facts: your mailbox really is on the board, that serial number really comes from your mailbox and Proposal #42, and your chosen vote (YES, NO, or ABSTAIN) is sealed inside the proof.</p>
 
 <p>Then you hand that certificate and serial number to a passing courier who drops it in the public ballot box. Nobody knows who you are. If you try to vote a second time on Proposal #42, your secret key and "42" produce the identical serial number, so every counter throws the duplicate out on sight. And if the courier tries to change your YES to a NO before it reaches the box, the mathematical certificate breaks immediately.</p>
+
+<div class="article-image">
+  <img src="/assets/academy/stark-proof-sanctuary.jpg" alt="A lone silhouetted Martian citizen holding a glowing cyan geometric proof crystal inside a dark basalt sanctuary beneath a vaulted amber constellation representing the citizen Merkle roll">
+  <div class="article-image-caption">One citizen, one proof against the entire Republic's citizen Merkle roll (R_P) &mdash; generated offline, verifiable by anyone, traceable to no one.</div>
+</div>
 
 <div class="protocol-flow">
   <div class="flow-title">WO-046 Architecture: Hash-Based STARK Anonymous Voting ("PQ Semaphore")</div>
